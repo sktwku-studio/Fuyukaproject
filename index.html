@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ODDSPACE MEDIA — Independent Creative Platform</title>
+<meta name="theme-color" content="#F5F5F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23000'/%3E%3Ccircle cx='32' cy='32' r='16' fill='none' stroke='%23fff' stroke-width='6'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <meta name="description" content="ODDSPACE MEDIA: media kreatif independen & portofolio. Order within oddness.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -166,6 +171,8 @@ input[type=file]{padding:12px;font-size:13px}
 #ann a{text-decoration:underline}
 #ann button{position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:0;color:inherit;padding:8px;font-size:12px}
 #nav1{gap:22px}
+#nav1{min-width:0;overflow-x:auto;white-space:nowrap;scrollbar-width:none}#nav1::-webkit-scrollbar{display:none}
+@media(max-width:1180px){#nav1{gap:20px}}
 #nav2{justify-content:flex-start;gap:24px;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
 #nav2::-webkit-scrollbar{display:none}
 #dbtabs{display:flex;gap:24px;padding:0 24px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
@@ -456,379 +463,7 @@ html.ready body,html.ready header,html.ready .card,html.ready .pill,html.ready i
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 
 <script>
-/* ========= SQL SUPABASE (salinan; file lengkap: supabase-setup.sql)
--- =====================================================================
--- ODDSPACE MEDIA — Supabase setup (jalankan sekali di SQL Editor)
--- =====================================================================
--- CATATAN KEAMANAN: Row Level Security (RLS) SENGAJA TETAP AKTIF. Anon key ada di HTML
--- (siapa pun bisa melihatnya); tanpa RLS siapa pun dapat menghapus/menimpa seluruh data.
--- Error "permission denied" sebelumnya disebabkan GRANT yang kurang, bukan RLS; GRANT sudah
--- disertakan di bawah. Skrip ini aman dijalankan berulang.
---
--- LANGKAH SEBELUM / SESUDAH MENJALANKAN:
---  1. Authentication > Users > "Add user": buat 1 akun admin (email + password).
---  2. Authentication > Sign In / Providers > Email: MATIKAN "Allow new users to sign up"
---     agar tidak ada orang lain yang bisa mendaftar.
---  3. Ganti EMAIL_ADMIN_ANDA di bagian paling bawah, lalu jalankan seluruh skrip.
---  4. Salin Project URL dan anon public key (Project Settings > API) ke
---     SUPABASE_URL dan SUPABASE_ANON_KEY di bagian atas blok script di index.html.
---  5. v5: bagian 3e menambah tabel home_slots (kurasi beranda) + kolom is_featured /
---     featured_order. Sudah pernah menjalankan skrip lama? Jalankan saja blok 3e.
--- =====================================================================
-
--- 0) Daftar admin + fungsi pengecek (security definer agar tidak terkena RLS sendiri)
-create table if not exists public.admin_users (
-  user_id uuid primary key references auth.users(id) on delete cascade
-);
-alter table public.admin_users enable row level security;
--- tanpa policy: tidak ada yang bisa membaca/menulis tabel ini lewat API publik
-
-create or replace function public.is_admin()
-returns boolean
-language sql stable security definer
-set search_path = public
-as $$ select exists (select 1 from public.admin_users where user_id = auth.uid()) $$;
-
-revoke all on function public.is_admin() from public;
-grant execute on function public.is_admin() to anon, authenticated;
-
--- 1) Tabel konten
-create table if not exists public.posts (
-  id          text primary key,
-  sec         text not null default 'article' check (sec in ('article','essay')),
-  c           text,
-  r           text check (r in ('r45','r169','r916')),
-  t           text,
-  x           text,
-  b           text,
-  d           text,
-  m           int,
-  img         text,
-  hidden      boolean not null default false,
-  created_at  timestamptz not null default now(),
-  updated_at  timestamptz not null default now()
-);
-
-create table if not exists public.works (
-  id          text primary key,
-  c           text,
-  t           text,
-  y           int,
-  f           text,
-  k           text,
-  x           text,
-  img         text,
-  raw         text,
-  hidden      boolean not null default false,
-  created_at  timestamptz not null default now(),
-  updated_at  timestamptz not null default now()
-);
-
-create table if not exists public.comments (
-  id          uuid primary key default gen_random_uuid(),
-  target      text not null,
-  name        text not null check (char_length(name) between 1 and 40),
-  body        text not null check (char_length(body) between 1 and 800),
-  is_admin    boolean not null default false,
-  pinned      boolean not null default false,
-  reply_to    uuid references public.comments(id) on delete cascade,
-  created_at  timestamptz not null default now()
-);
-create index if not exists comments_target_idx on public.comments (target, created_at);
-
--- 2) updated_at otomatis
-create or replace function public.touch_updated_at()
-returns trigger language plpgsql as $$
-begin new.updated_at = now(); return new; end $$;
-
-drop trigger if exists posts_touch on public.posts;
-create trigger posts_touch before update on public.posts
-  for each row execute function public.touch_updated_at();
-drop trigger if exists works_touch on public.works;
-create trigger works_touch before update on public.works
-  for each row execute function public.touch_updated_at();
-
--- 2b) GRANT akses Data API. WAJIB di project Supabase baru: tabel buatan sendiri
---     tidak otomatis bisa diakses lewat API (anon/authenticated), sehingga muncul
---     error "permission denied". RLS di bawah tetap yang menentukan siapa boleh apa.
-grant usage on schema public to anon, authenticated;
-grant select on public.posts, public.works, public.comments to anon, authenticated;
-grant insert on public.comments to anon, authenticated;
-grant insert, update, delete on public.posts, public.works, public.comments to authenticated;
-grant execute on function public.is_admin() to anon, authenticated;
-
--- 3) Row Level Security
-alter table public.posts    enable row level security;
-alter table public.works    enable row level security;
-alter table public.comments enable row level security;
-
--- bersihkan policy lama bila skrip dijalankan ulang
-drop policy if exists "posts_public_read"    on public.posts;
-drop policy if exists "posts_admin_all"      on public.posts;
-drop policy if exists "works_public_read"    on public.works;
-drop policy if exists "works_admin_all"      on public.works;
-drop policy if exists "comments_public_read" on public.comments;
-drop policy if exists "comments_public_insert" on public.comments;
-drop policy if exists "comments_admin_all"   on public.comments;
-
--- 3a) Konten: publik hanya boleh MEMBACA; admin boleh tambah/ubah/hapus
-create policy "posts_public_read" on public.posts
-  for select to anon, authenticated using (true);
-create policy "posts_admin_all" on public.posts
-  for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
-create policy "works_public_read" on public.works
-  for select to anon, authenticated using (true);
-create policy "works_admin_all" on public.works
-  for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
--- 3b) Komentar: publik boleh MEMBACA dan MENGIRIM komentar baru (bukan lencana admin,
---     bukan pinned, bukan balasan); update/hapus/pin/balas hanya admin
-create policy "comments_public_read" on public.comments
-  for select to anon, authenticated using (true);
-create policy "comments_public_insert" on public.comments
-  for insert to anon, authenticated
-  with check (is_admin = false and pinned = false and reply_to is null);
-create policy "comments_admin_all" on public.comments
-  for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
--- =====================================================================
--- 3c) FITUR BARU: PDF, Event, Kiriman Karya, Pengaturan Situs, Storage
--- =====================================================================
-alter table public.posts add column if not exists author text;
-alter table public.posts add column if not exists author_link text;
-alter table public.works add column if not exists author text;
-alter table public.works add column if not exists author_link text;
-
-create table if not exists public.pdf_articles (
-  id             text primary key,
-  title          text,
-  description    text,
-  pdf_url        text,
-  cover_url      text,
-  author         text,
-  author_link    text,
-  issue_edition  text,
-  is_featured    boolean not null default false,
-  created_at     timestamptz not null default now()
-);
-
-create table if not exists public.events (
-  id          text primary key,
-  title       text,
-  event_date  timestamptz,
-  location    text,
-  description text,
-  poster_url  text,
-  status      text not null default 'upcoming' check (status in ('upcoming','ongoing','past')),
-  created_at  timestamptz not null default now()
-);
-
-create table if not exists public.submissions (
-  id           text primary key,
-  title        text,
-  category     text check (category in ('Artikel','PDF','Fotografi','Desain Grafis')),
-  content      text,
-  file_url     text,
-  author_name  text,
-  author_link  text,
-  status       text not null default 'pending' check (status in ('draft','pending','approved','rejected')),
-  created_at   timestamptz not null default now()
-);
-create index if not exists submissions_status_idx on public.submissions (status, created_at desc);
-
-create table if not exists public.site_settings (
-  id             uuid primary key default gen_random_uuid(),
-  setting_key    text not null unique,
-  setting_value  text,
-  setting_type   text not null default 'text',
-  updated_at     timestamptz not null default now()
-);
-
--- Migrasi bila site_settings versi lama (kolom key/value/is_active) sudah ada
-do $$
-begin
-  if exists (select 1 from information_schema.columns where table_schema='public' and table_name='site_settings' and column_name='key') then
-    alter table public.site_settings rename column "key" to setting_key;
-  end if;
-  if exists (select 1 from information_schema.columns where table_schema='public' and table_name='site_settings' and column_name='value') then
-    alter table public.site_settings rename column "value" to setting_value;
-  end if;
-  if exists (select 1 from information_schema.columns where table_schema='public' and table_name='site_settings' and column_name='is_active') then
-    alter table public.site_settings drop column is_active;
-  end if;
-end $$;
-alter table public.site_settings add column if not exists setting_type text not null default 'text';
-alter table public.site_settings add column if not exists updated_at timestamptz not null default now();
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conrelid='public.site_settings'::regclass and contype='u') then
-    alter table public.site_settings add constraint site_settings_setting_key_uniq unique (setting_key);
-  end if;
-end $$;
-
-drop trigger if exists settings_touch on public.site_settings;
-create trigger settings_touch before update on public.site_settings
-  for each row execute function public.touch_updated_at();
-
--- GRANT untuk tabel baru
-grant select on public.pdf_articles, public.events, public.site_settings to anon, authenticated;
-grant insert, update, delete on public.pdf_articles, public.events, public.site_settings to authenticated;
-grant insert on public.submissions to anon, authenticated;
-grant select, update, delete on public.submissions to authenticated;
-
--- RLS tabel baru
-alter table public.pdf_articles  enable row level security;
-alter table public.events        enable row level security;
-alter table public.submissions   enable row level security;
-alter table public.site_settings enable row level security;
-
-drop policy if exists "pdf_public_read"   on public.pdf_articles;
-drop policy if exists "pdf_admin_all"     on public.pdf_articles;
-drop policy if exists "events_public_read" on public.events;
-drop policy if exists "events_admin_all"  on public.events;
-drop policy if exists "settings_public_read" on public.site_settings;
-drop policy if exists "settings_admin_all" on public.site_settings;
-drop policy if exists "sub_public_insert" on public.submissions;
-drop policy if exists "sub_admin_all"     on public.submissions;
-
-create policy "pdf_public_read" on public.pdf_articles for select to anon, authenticated using (true);
-create policy "pdf_admin_all" on public.pdf_articles for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
-create policy "events_public_read" on public.events for select to anon, authenticated using (true);
-create policy "events_admin_all" on public.events for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
-create policy "settings_public_read" on public.site_settings for select to anon, authenticated using (true);
-create policy "settings_admin_all" on public.site_settings for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
--- Kiriman: publik hanya boleh MENGIRIM (status wajib 'pending'); hanya admin yang bisa membaca/memoderasi
-create policy "sub_public_insert" on public.submissions for insert to anon, authenticated
-  with check (status = 'pending' and char_length(title) between 1 and 160 and char_length(author_name) between 1 and 80);
-create policy "sub_admin_all" on public.submissions for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
--- Storage: bucket 'media' (admin upload) dan 'submissions' (pembaca boleh upload, dibatasi ukuran & tipe)
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
-  ('media',       'media',       true, 26214400, array['image/jpeg','image/png','image/webp','application/pdf']),
-  ('submissions', 'submissions', true, 10485760, array['image/jpeg','image/png','image/webp','application/pdf'])
-on conflict (id) do update set public = excluded.public,
-  file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
-
-drop policy if exists "oddspace_admin_storage" on storage.objects;
-drop policy if exists "oddspace_submissions_upload" on storage.objects;
-create policy "oddspace_admin_storage" on storage.objects for all to authenticated
-  using (bucket_id in ('media','submissions') and public.is_admin())
-  with check (bucket_id in ('media','submissions') and public.is_admin());
-create policy "oddspace_submissions_upload" on storage.objects for insert to anon, authenticated
-  with check (bucket_id = 'submissions');
-
--- =====================================================================
--- 3d) UPDATE v4: cover_mode, event unggulan + tautan daftar, kolaborasi
---     (hanya ALTER / CREATE IF NOT EXISTS: data lama tidak disentuh)
--- =====================================================================
-alter table public.posts  add column if not exists cover_mode text default 'overlay_cover';
-alter table public.works  add column if not exists cover_mode text default 'overlay_cover';
-alter table public.events add column if not exists is_featured boolean not null default false;
-alter table public.events add column if not exists link_url text;
-
-create table if not exists public.collaborations (
-  id           text primary key,
-  partner      text,
-  title        text,
-  role         text,
-  description  text,
-  link_url     text,
-  logo_url     text,
-  sort_order   int not null default 0,
-  created_at   timestamptz not null default now()
-);
-
-grant select on public.collaborations to anon, authenticated;
-grant insert, update, delete on public.collaborations to authenticated;
-alter table public.collaborations enable row level security;
-drop policy if exists "collab_public_read" on public.collaborations;
-drop policy if exists "collab_admin_all"   on public.collaborations;
-create policy "collab_public_read" on public.collaborations for select to anon, authenticated using (true);
-create policy "collab_admin_all" on public.collaborations for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
--- Komentar event memakai tabel comments yang sudah ada (target = 'ev_<id event>'), tidak perlu tabel baru.
-
--- =====================================================================
--- 3e) UPDATE v5: KURASI BERANDA (slot Hero / Isu Sorotan / Galeri Pilihan)
---     Aman dijalankan berulang (IF NOT EXISTS, DROP POLICY IF EXISTS, ON CONFLICT).
---     Bila skrip lama sudah pernah Anda jalankan, cukup jalankan blok 3e ini saja.
--- =====================================================================
-
--- 3e-1) Tabel slot kurasi: 1 baris per slot, urutan kartu = array jsonb berisi kunci
---       konten, mis. ["read:a1","work:w3","pdf:u1abc"]. Satu baris = satu penyimpanan
---       atomik, sehingga tukar/urut ulang kartu tidak pernah setengah tersimpan.
---       slot_key yang dipakai situs: 'hero', 'sorotan', 'karya'.
-create table if not exists public.home_slots (
-  slot_key    text primary key check (slot_key ~ '^[a-z0-9_]{2,40}$'),
-  items       jsonb not null default '[]'::jsonb check (jsonb_typeof(items) = 'array'),
-  updated_by  uuid default auth.uid(),
-  updated_at  timestamptz not null default now()
-);
--- jaga-jaga bila tabel dengan nama sama sudah ada tetapi kolomnya belum lengkap
-alter table public.home_slots add column if not exists items      jsonb not null default '[]'::jsonb;
-alter table public.home_slots add column if not exists updated_by uuid default auth.uid();
-alter table public.home_slots add column if not exists updated_at timestamptz not null default now();
-
-drop trigger if exists home_slots_touch on public.home_slots;
-create trigger home_slots_touch before update on public.home_slots
-  for each row execute function public.touch_updated_at();
-
--- 3e-2) Flag sorotan + urutannya pada konten (dicerminkan otomatis oleh situs setiap
---       kali slot 'sorotan' disimpan; berguna untuk query / tool lain). Sumber urutan
---       utama tetap home_slots.
-alter table public.posts        add column if not exists is_featured    boolean not null default false;
-alter table public.posts        add column if not exists featured_order int;
-alter table public.works        add column if not exists is_featured    boolean not null default false;
-alter table public.works        add column if not exists featured_order int;
-alter table public.pdf_articles add column if not exists featured_order int;
-create index if not exists posts_featured_idx on public.posts (featured_order) where is_featured;
-create index if not exists works_featured_idx on public.works (featured_order) where is_featured;
-
--- 3e-3) GRANT + RLS: publik hanya MEMBACA susunan beranda; hanya admin yang boleh mengubah
-grant select on public.home_slots to anon, authenticated;
-grant insert, update, delete on public.home_slots to authenticated;
-alter table public.home_slots enable row level security;
-
-drop policy if exists "home_slots_public_read" on public.home_slots;
-drop policy if exists "home_slots_admin_all"   on public.home_slots;
-create policy "home_slots_public_read" on public.home_slots
-  for select to anon, authenticated using (true);
-create policy "home_slots_admin_all" on public.home_slots
-  for all to authenticated using (public.is_admin()) with check (public.is_admin());
-
--- 3e-4) Migrasi sekali jalan: salin susunan lama (site_settings) ke home_slots.
---       Tidak menimpa slot yang sudah ada (ON CONFLICT DO NOTHING).
-insert into public.home_slots (slot_key, items)
-select 'sorotan', jsonb_agg(trim(u.x) order by u.ord)
-from public.site_settings s,
-     unnest(string_to_array(s.setting_value, ',')) with ordinality as u(x, ord)
-where s.setting_key = 'home_sorotan' and trim(u.x) <> ''
-having count(*) > 0
-on conflict (slot_key) do nothing;
-
-insert into public.home_slots (slot_key, items)
-select 'karya', jsonb_agg(trim(u.x) order by u.ord)
-from public.site_settings s,
-     unnest(string_to_array(s.setting_value, ',')) with ordinality as u(x, ord)
-where s.setting_key = 'home_karya' and trim(u.x) <> ''
-  and exists (select 1 from public.site_settings f
-              where f.setting_key = 'home_karya_set' and f.setting_value in ('1', 'true'))
-having count(*) > 0
-on conflict (slot_key) do nothing;
-
--- 4) Daftarkan akun admin (GANTI emailnya, jalankan setelah akun dibuat di langkah 1)
-insert into public.admin_users (user_id)
-select id from auth.users where email = 'EMAIL_ADMIN_ANDA'
-on conflict do nothing;
-
--- Muat ulang cache skema API agar kolom/tabel baru langsung dikenali
-notify pgrst, 'reload schema';
-
-========= */
+/* ========= SQL SUPABASE: pakai file supabase-setup-lengkap.sql (jalankan sekali di SQL Editor Supabase) ========= */
 /* =====================================================================
    KONFIGURASI SUPABASE  (isi dua baris ini; jika kosong, situs otomatis
    memakai localStorage sehingga preview tetap berjalan normal)
@@ -889,7 +524,7 @@ let last='#home', S={cat:'Semua',ratio:'all',wcat:'Semua',wview:'grid'};
 const pill=(label,attrs='',on=false)=>`<button class="pill ${on?'on':''}" ${attrs}>${label}</button>`;
 function card(a,ratio=a.r||'r45',kind='read'){
   if(a.cover_mode==='clean_cover')return cleanCard(a,kind,ratio);
-  const meta=kind==='work'?`${a.c} · ${a.y}`:`${a.c} · ${a.m} mnt`;
+  const meta=esc(kind==='work'?`${a.c} · ${a.y}`:`${a.c} · ${a.m} mnt`);
   return `<a href="#${kind}/${a.id}" class="card ${ratio}" aria-label="${esc(a.t)}">
   <img src="${src(a)}" alt="${esc(a.t)}" loading="lazy"><div class="shade"></div>
   <div class="top"><span class="chip lb">${meta}</span>${bmChip(kind,a.id)}</div>
@@ -902,7 +537,7 @@ function home(){
   const f=homeHero()||{id:'',t:'',x:'',c:'',m:0,d:'',i:0};
   return `<section class="hero px" data-anchor="hero" data-ek-img="hero_image">
     <div class="wrap w-full pt-10 pb-8 md:pb-12">
-      <p class="lb mb-6 opacity-80">Issue 07 — November 2026</p>
+      <p class="lb mb-6 opacity-80">${issueLabel()}</p>
       <h1 class="hx flex flex-col md:flex-row md:justify-between md:gap-4">${heroWords()}</h1>
       <div class="grid md:grid-cols-3 gap-6 md:gap-10 mt-8 md:mt-12 items-end">
         <p class="text-sm max-w-[28ch] opacity-90">${esc(st('hero_sub')||'Media kreatif independen yang membaca isu sosial, budaya, dan visual dengan tenang.')}</p>
@@ -914,7 +549,7 @@ function home(){
         <div><p class="lb opacity-80">Karya</p><p class="disp text-4xl" data-ek="stat_works">${statWorks()}</p></div>
       </div>
     </div>
-    <img src="${st('hero_image')||IMG(11)}" alt="Potret profil dengan arsitektur beton" fetchpriority="high">
+    <img src="${cleanSrc(st('hero_image'))||IMG(11)}" alt="Potret profil dengan arsitektur beton" fetchpriority="high">
   </section>
   <div class="mq lb" aria-hidden="true" data-sec="marquee"><div>${('<span>'+esc(st('marquee_text')||'ODDSPACE MEDIA • INDEPENDENT CREATIVE PLATFORM • ORDER WITHIN ODDNESS •')+'</span>').repeat(8)}</div></div>
 
@@ -941,7 +576,7 @@ function about(){
     <p class="lb mb-3" style="color:var(--mut)">Profil</p>
     <h1 class="text-5xl md:text-8xl max-w-4xl">Kami mencari keteraturan di dalam keanehan.</h1>
     <div class="grid md:grid-cols-12 gap-8 mt-14">
-      <div class="md:col-span-5 card r45 ph" style="border-radius:var(--rad,24px)"><img src="${st('about_img')||IMG(36)}" alt="Patung marmer" data-ek-img="about_img"></div>
+      <div class="md:col-span-5 card r45 ph" style="border-radius:var(--rad,24px)"><img src="${cleanSrc(st('about_img'))||IMG(36)}" alt="Patung marmer" data-ek-img="about_img"></div>
       <div class="md:col-span-7 md:pl-10 flex flex-col justify-center gap-6 text-lg">
         ${aboutHTML()}
       </div></div>
@@ -1004,7 +639,7 @@ function commentsHTML(id){
 }
 function bindC(t){
   renderC(t);
-  const f=$('#cform');
+  const f=$('#cform');if(!f)return;
   f.addEventListener('submit',async e=>{e.preventDefault();if(f.website.value)return;
     if(!ADMIN&&Date.now()-lastCm<15000){toast('Tunggu sebentar sebelum mengirim lagi.');return}
     const n=f.n.value.trim(),tx=f.t.value.trim();if(!n||!tx)return;
@@ -1028,7 +663,7 @@ function read(id){
     <div class="noprint flex justify-between items-center mb-8"><button class="pill" data-back>← Kembali</button><div class="flex flex-wrap justify-end gap-2">${admPills('read',a.id)}${ADMIN?`<button type="button" class="pill" data-v6="meta:post:${a.id}">Meta</button>`:''}${offBtn(a.id)}${shareBtn('#read/'+a.id)}${bmPill('read',a.id)}<button class="pill" data-focus-open="${a.id}">Fokus</button><button class="pill" onclick="window.print()">Print / Save PDF</button></div></div>
     <div class="card ph cover ${a.r=='r169'?'aspect-[16/9]':a.r=='r916'?'aspect-[9/16] mx-auto':'aspect-[4/5] md:aspect-[16/10]'} mb-10 md:mb-14" style="border-radius:var(--rad,24px);${a.r==='r916'?'max-width:min(420px,100%)':''}"><img src="${src(a)}" alt="${esc(a.t)}" class="absolute inset-0"></div>
     <div class="max-w-3xl">
-      <p class="lb mb-4" style="color:var(--mut)">${a.c} · ${a.d} · ${a.m} min read${byline(a)}</p>
+      <p class="lb mb-4" style="color:var(--mut)">${esc(a.c)} · ${esc(a.d)} · ${esc(a.m)} min read${byline(a)}</p>
       <h1 class="text-4xl md:text-7xl" style="font-weight:500">${esc(a.t)}</h1>
       <p class="mt-6 text-xl" style="color:var(--mut)">${esc(a.x)}</p>
     </div>
@@ -1050,7 +685,7 @@ function work(id){
           ${pill('Before / Raw Sketch','data-ba="raw"')}${pill('After / Final Outcome','data-ba="final"',true)}${pill('Layar penuh','data-lb="'+w.id+'"')}${pill('Mode Pameran','data-gw="'+w.id+'"')}${ADMIN?pill('Meta','data-v6="meta:work:'+w.id+'"'):''}</div>
       </div>
       <div class="lg:col-span-5 lg:pt-4">
-        <p class="lb mb-3" style="color:var(--mut)">${w.c}</p>
+        <p class="lb mb-3" style="color:var(--mut)">${esc(w.c)}</p>
         <h1 class="text-4xl md:text-6xl" style="font-weight:500">${esc(w.t)}</h1>
         <p class="mt-6 text-lg">${esc(w.x)}</p>
         <dl class="mt-10">${rows.map(r=>`<div class="flex justify-between gap-6 py-4" style="border-top:1px solid var(--line)"><dt class="lb" style="color:var(--mut)">${r[0]}</dt><dd class="text-right">${esc(r[1])}</dd></div>`).join('')}<div style="border-top:1px solid var(--line)"></div></dl>${curatorHTML(w)}
@@ -1101,7 +736,7 @@ addEventListener('scroll',progress,{passive:true});addEventListener('resize',pro
 addEventListener('hashchange',route);
 
 /* fallback bila gambar gagal dimuat (mis. file dibuka lewat content:// tanpa folder img) */
-document.addEventListener('error',e=>{const t=e.target;if(!t||t.tagName!=='IMG')return;
+document.addEventListener('error',e=>{const t=e.target;if(!t||t.tagName!=='IMG'||!t.getAttribute('src'))return;
   if(t.classList.contains('logo-adaptive')){const s=document.createElement('span');s.className='nologo';s.textContent='ODDSPACE MEDIA';t.replaceWith(s)}
   else{t.style.visibility='hidden'}},true);
 /* ========= PREFERENSI & STORAGE ========= */
@@ -1130,7 +765,8 @@ const linkOf=it=>it._k==='issue'?'#edisi/'+it.id:'pdf_url' in it?'#pdf/'+it.id:'
 const typeOf=it=>it._k==='issue'?'Edisi':'pdf_url' in it?'PDF':'event_date' in it?'Event':it.y?'Karya':(it.c==='Esai'?'Esai':'Artikel');
 const MON={Jan:1,Feb:2,Mar:3,Apr:4,Mei:5,Jun:6,Jul:7,Agu:8,Sep:9,Okt:10,Nov:11,Des:12};
 const MONF=['','Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
-const LATEST_ISSUE=7;
+const ISSUE_ANCHOR={key:202611,no:7};   /* Issue 07 = November 2026; edisi lain dihitung per bulan */
+const issueNo=k=>Math.max(1,ISSUE_ANCHOR.no+(Math.floor(k/100)-Math.floor(ISSUE_ANCHOR.key/100))*12+(k%100-ISSUE_ANCHOR.key%100));
 const EXTRA_FEATURES=[
 {id:'search',icon:'⌕',title:'Pencarian Cepat',desc:'Cari judul, kategori, atau isi semua artikel dan karya.',
  render:()=>`<input id="q" type="search" placeholder="Ketik judul, kategori, atau kata kunci" aria-label="Cari" autocomplete="off">
@@ -1139,31 +775,31 @@ const EXTRA_FEATURES=[
  mount(el){
   const idx=[...ARTICLES,...ESSAYS,...WORKS,...PDFS,...EVENTS,...ISS].map(it=>({it,t:(it.t||'').toLowerCase(),c:(it.c+' '+typeOf(it)+' '+issName(it)).toLowerCase(),a:[it.x,it.b,it.f,it.k,it.d,it.y,it.author,it.concept,it.process_note,it.tech_spec,it.footnotes,it.intro].join(' ').toLowerCase()}));
   const q=el.querySelector('#q'),out=el.querySelector('#qr');
-  const hl=(txt,w)=>esc(txt).replace(new RegExp('('+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/&/g,'&amp;')+')','ig'),'<mark>$1</mark>');
+  const hl=(txt,w)=>{txt=String(txt==null?'':txt);const re=new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'ig');let o='',p=0,m;while((m=re.exec(txt))){if(!m[0]){re.lastIndex++;continue}o+=esc(txt.slice(p,m.index))+'<mark>'+esc(m[0])+'</mark>';p=m.index+m[0].length}return o+esc(txt.slice(p))};
   const run=()=>{const w=q.value.trim().toLowerCase();
    if(!w){out.innerHTML='<p class="lb" style="color:var(--mut)">Mulai mengetik, atau pilih kategori di atas.</p>';return}
    const r=idx.map(o=>({o,s:(o.t.includes(w)?3:0)+(o.c.includes(w)?2:0)+(o.a.includes(w)?1:0)})).filter(x=>x.s).sort((a,b)=>b.s-a.s);
    out.innerHTML=`<p class="lb mb-1" style="color:var(--mut)">${r.length} hasil</p>`+(r.map(({o})=>{const it=o.it,body=(it.b||it.x||'').replace(/\|/g,' '),i=body.toLowerCase().indexOf(w);
      const sn=i<0?(it.x||''):(i>50?'…':'')+body.slice(Math.max(0,i-50),i+90)+'…';
-     return `<a href="${linkOf(it)}" class="srow"><span class="lb" style="color:var(--mut)">${typeOf(it)} · ${it.c}</span><p class="st mt-1">${hl(it.t,w)}</p><p class="mt-1" style="font-size:13px;color:var(--mut)">${hl(sn,w)}</p></a>`}).join('')||'<p class="mt-4">Tidak ada hasil. Coba kata kunci lain atau kategori di atas.</p>');};
+     return `<a href="${linkOf(it)}" class="srow"><span class="lb" style="color:var(--mut)">${typeOf(it)} · ${esc(it.c)}</span><p class="st mt-1">${hl(it.t,w)}</p><p class="mt-1" style="font-size:13px;color:var(--mut)">${hl(sn,w)}</p></a>`}).join('')||'<p class="mt-4">Tidak ada hasil. Coba kata kunci lain atau kategori di atas.</p>');};
   q.addEventListener('input',()=>{if(GATE_VIA_SEARCH&&GATE_KEY&&q.value.trim()===GATE_KEY){q.value='';closeDr(true);openLogin();return}run()});
   el.addEventListener('click',e=>{const b=e.target.closest('[data-q]');if(b){q.value=b.dataset.q;run();q.focus()}});
   run();setTimeout(()=>q.focus({preventScroll:true}),350)}},
 {id:'saved',icon:'☖',title:'Daftar Bacaan',desc:'Artikel dan karya yang kamu simpan di perangkat ini.',
  badge:()=>savedList().length||'',
  render:()=>{const v=savedList().map(k=>({k,it:findItem(k)})).filter(x=>x.it);
-  return v.length?v.map(({k,it})=>`<div class="srow flex items-start gap-4"><a href="${linkOf(it)}" class="flex-1"><span class="lb" style="color:var(--mut)">${typeOf(it)} · ${it.c}</span><p class="st mt-1">${esc(it.t)}</p></a><button class="lb underline" data-unsave="${k}" aria-label="Hapus ${esc(it.t)} dari daftar">Hapus</button></div>`).join('')
+  return v.length?v.map(({k,it})=>`<div class="srow flex items-start gap-4"><a href="${linkOf(it)}" class="flex-1"><span class="lb" style="color:var(--mut)">${typeOf(it)} · ${esc(it.c)}</span><p class="st mt-1">${esc(it.t)}</p></a><button class="lb underline" data-unsave="${k}" aria-label="Hapus ${esc(it.t)} dari daftar">Hapus</button></div>`).join('')
    :'<p class="py-6" style="color:var(--mut)">Belum ada yang disimpan. Ketuk ikon bookmark pada kartu, halaman baca, atau detail karya.</p>'},
  mount(el){el.addEventListener('click',e=>{const b=e.target.closest('[data-unsave]');if(b)toggleSave(b.dataset.unsave)})}},
 {id:'archive',icon:'☰',title:'Indeks Arsip Isu',desc:'Daftar edisi dan seluruh tulisan menurut kategori.',
  render:()=>{
-  const dated=[...ARTICLES,...ESSAYS].map(it=>{const [d,m,y]=it.d.split(' ');return{it,key:(+y)*100+MON[m],y:+y,m:MON[m]}});
+  const dated=[...ARTICLES,...ESSAYS].map(it=>{const [d,m,y]=String(it.d||'').split(' ');return{it,key:(+y)*100+MON[m],y:+y,m:MON[m]}}).filter(x=>x.key>0);
   const keys=[...new Set(dated.map(x=>x.key))].sort((a,b)=>a-b);
-  const eds=keys.map((k,i)=>({k,no:LATEST_ISSUE-(keys.length-1-i),list:dated.filter(x=>x.key===k).map(x=>x.it)})).reverse();
+  const eds=keys.map((k,i)=>({k,no:issueNo(k),list:dated.filter(x=>x.key===k).map(x=>x.it)})).reverse();
   const L=it=>`<a href="${linkOf(it)}">${esc(it.t)}</a>`;
   const t1=`<table class="xt"><thead><tr><th>Edisi</th><th>Periode</th><th>Isi</th></tr></thead><tbody>${eds.map(e=>`<tr><td class="lb">No. ${String(e.no).padStart(2,'0')}</td><td>${MONF[e.k%100]} ${Math.floor(e.k/100)}</td><td>${e.list.map(L).join('')}</td></tr>`).join('')}</tbody></table>`;
   const all=[...ARTICLES,...ESSAYS,...WORKS];
-  const t2=`<table class="xt"><thead><tr><th>Judul</th><th>Waktu</th><th>Jenis</th></tr></thead><tbody>${CATS.map(c=>{const l=all.filter(it=>it.c===c||(c==='Esai'&&it.c==='Esai'));return l.length?`<tr class="gh"><td colspan="3">${c} (${l.length})</td></tr>`+l.map(it=>`<tr><td>${L(it)}</td><td class="lb" style="white-space:nowrap">${it.y||it.d}</td><td class="lb">${typeOf(it)}</td></tr>`).join(''):''}).join('')}</tbody></table>`;
+  const t2=`<table class="xt"><thead><tr><th>Judul</th><th>Waktu</th><th>Jenis</th></tr></thead><tbody>${[...CATS,...new Set(all.map(it=>it.c).filter(c=>c&&!CATS.includes(c)))].map(c=>{const l=all.filter(it=>it.c===c);return l.length?`<tr class="gh"><td colspan="3">${esc(c)} (${l.length})</td></tr>`+l.map(it=>`<tr><td>${L(it)}</td><td class="lb" style="white-space:nowrap">${esc(it.y||it.d)}</td><td class="lb">${typeOf(it)}</td></tr>`).join(''):''}).join('')}</tbody></table>`;
   return `<p class="lb mt-2 mb-3" style="color:var(--mut)">Per edisi</p>${t1}<p class="lb mt-8 mb-3" style="color:var(--mut)">Per kategori</p>${t2}`}}
 ];
 
@@ -1202,14 +838,15 @@ dr().addEventListener('click',e=>{const t=e.target,c=n=>t.closest(n);
   if(c('a[href^="#"]'))closeDr(true)});
 $('#menuBtn').addEventListener('click',()=>openDr());
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){closeDr();closeOv('lg');closePv();closeLb();closeFocus()}
-  if(e.key==='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){e.preventDefault();openDr('fx','search')}});
+  if(e.key==='Escape'){closeDr();closeOv('lg');closePv();closeLb();closeFocus()}});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-bm]');if(!b)return;e.preventDefault();e.stopPropagation();toggleSave(b.dataset.bm)});
 
 /* ========= DATA LAYER: Supabase atau localStorage ========= */
 const SEED={p:[...ARTICLES.map(x=>({...x,sec:'article'})),...ESSAYS.map(x=>({...x,sec:'essay'}))],w:WORKS.map(x=>({...x}))};
 const SEED_IDS=new Set([...SEED.p,...SEED.w].map(x=>x.id));
-const src=it=>it.img||(it.i!=null?IMG(it.i):PH);
+/* URL gambar aman untuk atribut src: hanya http(s), data:image, blob:, atau path relatif; kutip/kurung sudut di-encode */
+const cleanSrc=u=>{u=String(u==null?'':u).trim();return /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif|avif);base64,|blob:|[\w.\/-]+$)/i.test(u)?u.replace(/["'<>`\s]/g,c=>encodeURIComponent(c)):''};
+const src=it=>cleanSrc(it.img)||(it.i!=null?IMG(it.i):PH);
 const lsList=t=>{try{const v=JSON.parse(LS.get('odd_'+t,'[]'));return Array.isArray(v)?v:[]}catch(e){return[]}};
 async function dbList(t){
   if(sb){const {data,error}=await sb.from(t).select('*');if(error)throw fx(error);return data||[]}
@@ -1223,7 +860,8 @@ async function dbDelete(t,id){
   if(sb){const {error}=await sb.from(t).delete().eq('id',id);if(error)throw fx(error);return}
   LS.set('odd_'+t,JSON.stringify(lsList(t).filter(x=>x.id!==id)))}
 function rebuild(P,W){
-  const clean=r=>{const o={};for(const k in r){if(r[k]!==null&&r[k]!==undefined&&!['created_at','updated_at','hidden'].includes(k))o[k]=r[k]}return o};
+  const clean=r=>{const o={};for(const k in r){if(r[k]!==null&&r[k]!==undefined&&!['created_at','updated_at','hidden'].includes(k))o[k]=r[k]}
+    if(typeof o.c==='string')o.c=o.c.replace(/[<>"'`&]/g,'').slice(0,40);return o};
   const byNew=(a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''));
   const pm=new Map(P.map(x=>[x.id,x])),wm=new Map(W.map(x=>[x.id,x]));
   const A=[],E=[],K=[];
@@ -1246,16 +884,16 @@ async function loadContent(){
   setLists(pd,ev,cb);
   await loadSlots();
   if(ADMIN){const sm=await opt('submissions');SUBS.length=0;SUBS.push(...sm.sort(byNewest))}
-  if(bad.length&&sb)toast('Tabel belum siap: '+bad.join(', ')+'. Jalankan ulang supabase-setup.sql.')}
+  if(bad.length&&sb)toast('Tabel belum siap: '+bad.join(', ')+'. Jalankan ulang supabase-setup-lengkap.sql.')}
 function explainSb(e){
   if(e&&e.friendly)return e.message;
   const m=String((e&&e.message)||e||''),c=String((e&&e.code)||'');
   const col=m.match(/Could not find the '([^']+)' column of '([^']+)'/)||m.match(/column "?([\w.]+)"? (?:of relation "?(\w+)"? )?does not exist/i);
-  if(c==='PGRST204'||c==='42703'||col)return 'Kolom '+(col?(col[2]?col[2]+'.':'')+col[1]:'database')+' belum ada. Jalankan ulang supabase-setup.sql, tunggu ±10 detik, lalu muat ulang situs.';
-  if(c==='PGRST205'||c==='42P01'||/schema cache|relation .* does not exist/i.test(m))return 'Tabel belum dibuat di Supabase. Jalankan supabase-setup.sql di SQL Editor.';
-  if(/bucket not found/i.test(m))return 'Bucket storage belum dibuat. Jalankan supabase-setup.sql.';
+  if(c==='PGRST204'||c==='42703'||col)return 'Kolom '+(col?(col[2]?col[2]+'.':'')+col[1]:'database')+' belum ada. Jalankan ulang supabase-setup-lengkap.sql, tunggu ±10 detik, lalu muat ulang situs.';
+  if(c==='PGRST205'||c==='42P01'||/schema cache|relation .* does not exist/i.test(m))return 'Tabel belum dibuat di Supabase. Jalankan supabase-setup-lengkap.sql di SQL Editor.';
+  if(/bucket not found/i.test(m))return 'Bucket storage belum dibuat. Jalankan supabase-setup-lengkap.sql.';
   if(/Invalid API key|JWT|apikey/i.test(m)||c==='PGRST301')return 'API key ditolak Supabase. Periksa SUPABASE_ANON_KEY.';
-  if(/permission denied|row-level|42501/i.test(m))return 'Akses ditolak Supabase. Jalankan ulang supabase-setup.sql (bagian GRANT dan RLS) dan pastikan kamu login sebagai admin.';
+  if(/permission denied|row-level|42501/i.test(m))return 'Akses ditolak Supabase. Jalankan ulang supabase-setup-lengkap.sql (bagian GRANT dan RLS) dan pastikan kamu login sebagai admin.';
   if(/check constraint|23514/i.test(m+c))return 'Nilai ditolak aturan database: '+m.slice(0,100);
   if(/Failed to fetch|NetworkError|Load failed/i.test(m))return 'Tidak bisa menghubungi Supabase: cek internet, URL, atau project yang di-pause.';
   return 'Supabase error: '+m.slice(0,140)}
@@ -1272,15 +910,20 @@ function closeOv(id){const o=$('#'+id);o.classList.remove('open');o.setAttribute
 function setAdmin(v){if(ADMIN===v)return;ADMIN=v;document.documentElement.dataset.admin=v?'1':'0';refresh();loadContent().then(refresh)}
 function openLogin(){
   if(ADMIN){toast('Sesi admin sudah aktif.');return}
-  $('#lgh').textContent=sb?'Masukkan PIN / Password Founder.':'Mode lokal (Supabase belum diisi) · '+LOCAL_ADMIN.email+' / '+LOCAL_ADMIN.pass;
+  $('#lgh').textContent=sb?'Masukkan PIN / Password Founder.':SUPABASE_URL?'Supabase belum termuat (CDN diblokir / offline). Muat ulang halaman.':'Mode lokal (Supabase belum diisi) · '+LOCAL_ADMIN.email+' / '+LOCAL_ADMIN.pass;
   $('#lge').textContent='';$('#lgf').reset();
   const fe=sb&&FOUNDER_EMAIL;$('#lgf').email.value=fe?FOUNDER_EMAIL:'';$('#lgf').email.style.display=fe?'none':'';
   openOv('lg');setTimeout(()=>(fe?$('#lgf').pass:$('#lgf').email).focus({preventScroll:true}),350)}
+/* pastikan akun yang login benar-benar terdaftar di admin_users (fungsi is_admin() dari SQL) */
+async function verifyAdmin(){try{const {data,error}=await sb.rpc('is_admin');if(error)return true;return data===true}catch(e){return true}}
 async function doLogin(e){
   e.preventDefault();const f=e.target,em=f.email.value.trim(),pw=f.pass.value,err=$('#lge'),btn=$('#lgs');
   btn.disabled=true;err.textContent='';
   try{
-    if(sb){const {error}=await sb.auth.signInWithPassword({email:em,password:pw});if(error)throw fx(error);setAdmin(true)}
+    if(sb){const {error}=await sb.auth.signInWithPassword({email:em,password:pw});if(error)throw fx(error);
+      if(!(await verifyAdmin())){try{await sb.auth.signOut()}catch(x){}throw new Error('Akun ini belum terdaftar sebagai admin. Jalankan bagian akhir SQL (admin_users) dengan email akun ini.')}
+      setAdmin(true)}
+    else if(SUPABASE_URL){throw new Error('Library Supabase belum termuat (CDN diblokir / offline). Muat ulang halaman lalu coba lagi.')}
     else if(em===LOCAL_ADMIN.email&&pw===LOCAL_ADMIN.pass){LS.set('odd_admin','1');setAdmin(true)}
     else throw new Error('Email atau password salah.');
     closeOv('lg');toast('Mode admin aktif.')
@@ -1288,7 +931,7 @@ async function doLogin(e){
   btn.disabled=false}
 async function doLogout(){
   try{if(sb)await sb.auth.signOut()}catch(e){}
-  LS.del('odd_admin');closeOv('ed');closeOv('db');toggleInspect(false);setAdmin(false);toast('Logout berhasil.')}
+  LS.del('odd_admin');closeOv('ed');closeOv('db');toggleInspect(false);await idbWipe();setAdmin(false);toast('Logout berhasil.')}
 
 /* ========= IMAGE PROCESSOR (canvas lokal) ========= */
 /* ========= EDITOR (artikel & karya) ========= */
@@ -1337,7 +980,7 @@ function openEditor(type,item,ctx){
         const body=f.b.value.split(/\n\s*\n/).map(s=>s.trim().replace(/\|/g,'/').replace(/\s*\n\s*/g,' ')).filter(Boolean);
         if(!body.length){msg('Isi artikel wajib diisi.');btn.disabled=false;btn.textContent='Publikasikan ↗';return}
         const cat=f.c.value,words=body.join(' ').split(/\s+/).length;
-        const rec={id:item?item.id:newId(),sec:cat==='Essays'?'essay':'article',c:cat==='Essays'?'Esai':cat,r:curR,t,x:f.x.value.trim(),b:body.join('|'),d:item?item.d:todayStr(),m:Math.max(1,Math.ceil(words/180)),hidden:false,author:f.author.value.trim()||null,cover_mode:f.cover_mode.value,is_public:f.is_public.value!=='false'};
+        const rec={id:item?item.id:newId(),sec:cat==='Essays'?'essay':'article',c:cat==='Essays'?'Esai':cat,r:curR,t,x:f.x.value.trim(),b:body.join('|'),d:item?item.d:todayStr(),m:Math.max(1,Math.ceil(words/200)),hidden:false,author:f.author.value.trim()||null,cover_mode:f.cover_mode.value,is_public:f.is_public.value!=='false'};
         if(img)rec.img=await storeProc(P1,'media');await dbUpsert('posts',rec);savedKey='read:'+rec.id}
       else{
         const rec={id:item?item.id:newId(),c:f.c.value,t,y:+f.y.value||new Date().getFullYear(),f:f.f.value.trim(),k:f.k.value.trim(),x:f.x.value.trim(),hidden:false,author:f.author.value.trim()||null,cover_mode:f.cover_mode.value,is_public:f.is_public.value!=='false'};
@@ -1375,17 +1018,28 @@ const PH='data:image/svg+xml;utf8,'+encodeURIComponent('<svg xmlns="http://www.w
 const st=k=>{const r=SETTINGS[k];return r&&r.value?r.value:null};
 const stOn=(k,d=false)=>{const r=SETTINGS[k];if(!r||r.value===''||r.value==null)return d;return r.value==='1'||r.value==='true'};
 const safeUrl=u=>/^(https?:\/\/|#)/i.test(String(u||'').trim())?String(u).trim():'';
+const safeFile=u=>/^(https?:\/\/|data:(image\/(png|jpe?g|webp|gif)|application\/pdf);base64,)/i.test(String(u||'').trim())?String(u).trim():'';
 const byNewest=(a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''));
 const fmtDate=d=>{const x=new Date(d);return isNaN(x)?'':x.toLocaleString('id-ID',{dateStyle:'full',timeStyle:'short'})};
 const toLocalInput=d=>{const x=new Date(d);if(isNaN(x))return'';x.setMinutes(x.getMinutes()-x.getTimezoneOffset());return x.toISOString().slice(0,16)};
 const byline=it=>{if(!it||!it.author)return'';const c=conOf(it.author);if(c)return ' · Oleh <a href="#kontributor/'+esc(c.id)+'" class="underline">'+esc(it.author)+'</a>';const l=safeUrl(it.author_link);return ' · Oleh '+(l?`<a href="${esc(l)}" target="_blank" rel="noopener noreferrer" class="underline">${esc(it.author)}</a>`:esc(it.author))};
 function setSettings(ss){SETTINGS={};ss.forEach(r=>{SETTINGS[r.setting_key]={value:r.setting_value,type:r.setting_type}});if(sb)LS.set('odd_site_cache',JSON.stringify(ss));applySettings()}
 function setLists(pd,ev,cb){
-  PDFS.length=0;PDFS.push(...pd.filter(vis).sort((a,b)=>(b.is_featured?1:0)-(a.is_featured?1:0)||byNewest(a,b)).map(r=>({...r,t:r.title,c:'PDF',img:r.cover_url||PDFCOV[r.pdf_url]||null,x:r.description})));
+  PDFS.length=0;PDFS.push(...pd.filter(vis).sort((a,b)=>(b.is_featured?1:0)-(a.is_featured?1:0)||byNewest(a,b)).map(r=>({...r,pdf_url:safeFile(r.pdf_url),t:r.title,c:'PDF',img:r.cover_url||PDFCOV[r.pdf_url]||null,x:r.description})));
   EVENTS.length=0;EVENTS.push(...ev.map(r=>({...r,t:r.title,c:'Event',img:r.poster_url,x:r.description})).sort((a,b)=>String(a.event_date).localeCompare(String(b.event_date))));
   COLLABS.length=0;COLLABS.push(...(cb||[]).map(r=>({...r,t:r.partner})).sort((a,b)=>(a.sort_order||0)-(b.sort_order||0)||String(a.created_at||'').localeCompare(String(b.created_at||''))))}
 function setExtras(pd,ev,ss,cb){setLists(pd,ev,cb||[]);setSettings(ss)}
+let SETQ=null;
+async function saveSettingsMany(items){
+  if(!items.length)return;
+  if(sb){const {error}=await sb.from('site_settings').upsert(items.map(x=>({setting_key:x.key,setting_value:String(x.value??''),setting_type:x.type})),{onConflict:'setting_key'});if(error)throw fx(error);return}
+  const l=lsList('site_settings');
+  items.forEach(x=>{const i=l.findIndex(y=>y.setting_key===x.key),rec={id:i>=0?l[i].id:newId(),setting_key:x.key,setting_value:String(x.value??''),setting_type:x.type,updated_at:new Date().toISOString()};if(i>=0)l[i]=rec;else l.push(rec)});
+  if(!LS.set('odd_site_settings',JSON.stringify(l)))throw new Error('Penyimpanan penuh (gambar terlalu besar untuk mode lokal).')}
+/* kumpulkan semua saveSetting di dalam fn, lalu simpan sekaligus: semua berhasil atau tidak sama sekali */
+async function batchSettings(fn){const q=new Map();SETQ=q;try{await fn()}finally{SETQ=null}await saveSettingsMany([...q.values()])}
 async function saveSetting(key,value,type='text'){
+  if(SETQ){SETQ.set(key,{key,value,type});return}
   if(sb){const {error}=await sb.from('site_settings').upsert({setting_key:key,setting_value:String(value??''),setting_type:type},{onConflict:'setting_key'});if(error)throw fx(error);return}
   const l=lsList('site_settings'),i=l.findIndex(x=>x.setting_key===key),rec={id:i>=0?l[i].id:newId(),setting_key:key,setting_value:String(value??''),setting_type:type,updated_at:new Date().toISOString()};
   if(i>=0)l[i]=rec;else l.push(rec);
@@ -1423,7 +1077,7 @@ async function storeFile(file,bucket){
   return toDataURL(file)}
 async function storeProc(proc,bucket,existing){
   if(!proc.has())return existing||null;
-  if(sb){try{const b=await proc.blob();if(b)return await uploadBlob(bucket,b,'jpg','image/jpeg')}catch(e){console.warn('Upload gambar gagal, memakai data URL:',e)}}
+  if(sb){try{const b=await proc.blob();if(b)return await uploadBlob(bucket,b,'jpg','image/jpeg')}catch(e){const u=proc.url();if(typeof u==='string'&&u.length>250000)throw new Error('Upload gambar gagal: '+(e.message||e)+'. Pastikan SQL storage (bucket media) sudah dijalankan.');console.warn('Upload gambar gagal, memakai data URL:',e);toast('Upload ke Storage gagal; gambar kecil disimpan langsung di database.')}}
   return proc.url()}
 function shrinkImage(file,max=1600){return new Promise((res,rej)=>{const u=URL.createObjectURL(file),im=new Image();
   im.onload=()=>{const s=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*s);c.height=Math.round(im.naturalHeight*s);
@@ -1435,7 +1089,8 @@ async function dbInsert(t,rec){
   if(!LS.set('odd_'+t,JSON.stringify(l)))throw new Error('Penyimpanan perangkat penuh.')}
 
 /* ========= V2: PDF, EVENT ========= */
-const evUp=e=>e.status?['upcoming','ongoing'].includes(e.status):new Date(e.event_date).getTime()>=Date.now()-864e5;
+const evUp=e=>{const t=new Date(e.event_date).getTime(),fresh=isNaN(t)||t>=Date.now()-864e5;if(e.status==='past')return false;if(e.status==='ongoing')return true;return fresh};
+const evLbl=e=>evUp(e)?(e.status==='ongoing'?'Berlangsung':'Mendatang'):'Selesai';
 /* ========= V2: INDEX / ARCHIVE (tabel sortable) ========= */
 const dateNum=it=>{if(it.d){const [d,m,y]=it.d.split(' ');return new Date(+y,(MON[m]||1)-1,+d).getTime()||0}if(it.y)return new Date(+it.y,0,1).getTime();return Date.parse(it.created_at)||0};
 const dateStr=it=>it.d||(it.y?String(it.y):(it.created_at?new Date(it.created_at).toLocaleDateString('id-ID',{day:'2-digit',month:'short',year:'numeric'}):'—'));
@@ -1454,7 +1109,8 @@ function archiveView(){
 
 /* ========= V2: ISSUES (search, filter, grup edisi) ========= */
 const edKey=it=>{const [d,mo,y]=String(it.d||'').split(' ');return MON[mo]?(+y)*100+MON[mo]:0};
-function editionsMap(){const ks=[...new Set([...ARTICLES,...ESSAYS].map(edKey).filter(Boolean))].sort((a,b)=>a-b),m={};ks.forEach((k,i)=>{m[k]=LATEST_ISSUE-(ks.length-1-i)});return m}
+function issueLabel(){const ks=[...ARTICLES,...ESSAYS].map(edKey).filter(Boolean).sort((a,b)=>b-a),k=ks[0]||ISSUE_ANCHOR.key;return 'Issue '+String(issueNo(k)).padStart(2,'0')+' — '+MONF[k%100]+' '+Math.floor(k/100)}
+function editionsMap(){const ks=[...new Set([...ARTICLES,...ESSAYS].map(edKey).filter(Boolean))].sort((a,b)=>a-b),m={};ks.forEach(k=>{m[k]=issueNo(k)});return m}
 function issueItems(){const q=(S.q||'').trim().toLowerCase();
   return ARTICLES.filter(a=>(S.cat==='Semua'||a.c===S.cat)&&(S.ratio==='all'||a.r===S.ratio)&&(!q||[a.t,a.c,a.x,a.b,a.author].join(' ').toLowerCase().includes(q)))}
 function issuesList(){
@@ -1469,7 +1125,7 @@ function issues(){
   return `<section class="px pt-12 md:pt-20 pb-4"><div class="wrap">
     <p class="lb mb-3" style="color:var(--mut)">Arsip</p><h1 class="text-5xl md:text-8xl mb-10">Issues</h1>
     <input id="iq" type="search" placeholder="Cari judul, kategori, atau isi artikel" value="${esc(S.q||'')}" class="mb-6" aria-label="Cari artikel">
-    <div class="flex flex-wrap gap-2 mb-4">${cats.map(c=>pill(c,`data-cat="${c}"`,S.cat===c)).join('')}</div>
+    <div class="flex flex-wrap gap-2 mb-4">${cats.map(c=>pill(esc(c),`data-cat="${esc(c)}"`,S.cat===c)).join('')}</div>
     <div class="flex flex-wrap gap-2 mb-4"><span class="lb self-center mr-2" style="color:var(--mut)">Filter rasio poster</span>${rs.map(r=>pill(r[1],`data-ratio="${r[0]}"`,S.ratio===r[0])).join('')}</div>
     <div class="flex flex-wrap gap-2 mb-10">${pill('Kelompokkan per edisi','data-group',!!S.group)}</div>
     <div id="il">${issuesList()}</div>
@@ -1618,7 +1274,7 @@ async function renderDash(){
     b.innerHTML=`<p class="lb pt-5 pb-2" style="color:var(--mut)">Kiriman masuk berstatus pending</p>`+(l.length?l.map(s=>`<div class="srow"><span class="lb" style="color:var(--mut)">${esc(s.category)} · ${esc(new Date(s.created_at).toLocaleDateString('id-ID'))}</span>
       <p class="st mt-1">${esc(s.title)}</p><p class="lb mt-1">Oleh ${esc(s.author_name||'-')}${safeUrl(s.author_link)?` · <a class="underline" href="${esc(safeUrl(s.author_link))}" target="_blank" rel="noopener noreferrer">profil</a>`:''}</p>
       ${s.content?`<p class="mt-2" style="font-size:13px;color:var(--mut)">${esc(s.content.slice(0,260))}${s.content.length>260?'…':''}</p>`:''}
-      ${s.file_url?`<p class="mt-2 lb"><a class="underline" href="${esc(s.file_url)}" target="_blank" rel="noopener noreferrer">Buka file / tautan</a></p>`:''}
+      ${safeFile(s.file_url)?`<p class="mt-2 lb"><a class="underline" href="${esc(safeFile(s.file_url))}" target="_blank" rel="noopener noreferrer">Buka file / tautan</a></p>`:''}
       <div class="flex flex-wrap gap-2 mt-3"><button class="pill on" style="padding:8px 14px" data-sub-act="approve:${esc(s.id)}">Setujui &amp; Publish</button><button class="pill" style="padding:8px 14px" data-sub-act="edit:${esc(s.id)}">Edit</button><button class="pill" style="padding:8px 14px" data-sub-act="reject:${esc(s.id)}">Tolak</button><button class="pill" style="padding:8px 14px" data-sub-act="del:${esc(s.id)}">Hapus</button></div></div>`).join(''):'<p class="py-8" style="color:var(--mut)">Tidak ada kiriman yang menunggu.</p>')}
   else if(DASH.tab==='content'){
     const subs=[['posts','Artikel'],['pdf','PDF'],['events','Event'],['works','Karya'],['cm','Komentar']];
@@ -1653,7 +1309,7 @@ async function subAction(act,id){
       else if(cat==='Fotografi'||cat==='Desain Grafis'){if(!s.file_url)throw new Error('Karya foto/desain harus punya file gambar.');tb='works';rec={id:newId(),c:cat,t:s.title,y:new Date().getFullYear(),f:'',k:'',x:s.content||'',img:s.file_url,author:a,author_link:al,hidden:false}}
       else{tb='posts';const body=(s.content||'').split(/\n\s*\n/).map(x=>x.trim().replace(/\|/g,'/').replace(/\s*\n\s*/g,' ')).filter(Boolean);if(!body.length)body.push(s.file_url||s.title);
         const isImg=/^data:image/.test(s.file_url||'')||/\.(jpe?g|png|webp)(\?|$)/i.test(s.file_url||'');
-        rec={id:newId(),sec:'article',c:'Issues',r:'r45',t:s.title,x:body[0].slice(0,200),b:body.join('|'),d:todayStr(),m:Math.max(1,Math.ceil(body.join(' ').split(/\s+/).length/180)),author:a,author_link:al,editor_note:s.editor_note||null,footnotes:s.footnotes||null,hidden:false};if(isImg)rec.img=s.file_url}
+        rec={id:newId(),sec:'article',c:'Issues',r:'r45',t:s.title,x:body[0].slice(0,200),b:body.join('|'),d:todayStr(),m:Math.max(1,Math.ceil(body.join(' ').split(/\s+/).length/200)),author:a,author_link:al,editor_note:s.editor_note||null,footnotes:s.footnotes||null,hidden:false};if(isImg)rec.img=s.file_url}
       await dbUpsert(tb,rec);await dbUpsert('submissions',{id,status:'approved'})}
     await loadContent();renderDash();toast(act==='approve'?'Dipublikasikan dengan kredit kreator.':'Selesai.')
   }catch(e){toast('Gagal: '+(e.message||e))}}
@@ -1692,19 +1348,21 @@ function siteForm(b){
   const proc=mkProc($('#stf [data-proc]'),null),f=$('#stf');
   f.addEventListener('submit',async e=>{e.preventDefault();const btn=$('#sts'),msg=m=>{$('#stm').textContent=m};btn.disabled=true;btn.textContent='Menyimpan…';msg('');
     try{
+      await batchSettings(async()=>{
       if(f.announce_link.value.trim()&&!safeUrl(f.announce_link.value))throw new Error('Tautan pengumuman harus diawali http:// atau https://');
       for(const k of ['hero_title','hero_sub','home_desc','about_text','footer_text'])await saveSetting(k,f[k].value.trim());
       if(f.hero_reset.checked)await saveSetting('hero_image','','image');else if(proc.has())await saveSetting('hero_image',await storeProc(proc,'media'),'image');
       await saveSetting('announce',f.announce.value.trim());await saveSetting('announce_on',f.announce_on.checked?'1':'0','bool');await saveSetting('announce_link',f.announce_link.value.trim(),'url');
       await saveSetting('opencall',JSON.stringify({title:f.oc_title.value.trim(),desc:f.oc_desc.value.trim(),deadline:f.oc_deadline.value?new Date(f.oc_deadline.value).toISOString():''}),'json');await saveSetting('opencall_on',f.oc_on.checked?'1':'0','bool');
       await saveSetting('editors_pick',f.pick.value);
+      });
       try{sessionStorage.removeItem('odd_ann_x')}catch(x){}
       await loadContent();refresh();toast('Pengaturan situs tersimpan.');renderDash()
     }catch(err){msg('Gagal: '+(err.message||err))}
     btn.disabled=false;btn.textContent='Simpan pengaturan ↗'})}
 async function exportBackup(){
   const out={exported_at:new Date().toISOString(),source:sb?SUPABASE_URL:'localStorage'};
-  for(const t of ['posts','works','pdf_articles','events','submissions','comments','site_settings']){try{out[t]=(t==='comments'&&!sb)?await allComments():await dbList(t)}catch(e){out[t]={error:String(e.message||e)}}}
+  for(const t of ['posts','works','pdf_articles','events','collaborations','submissions','comments','site_settings','home_slots','issues','series','contributors']){try{out[t]=(t==='comments'&&!sb)?await allComments():await dbList(t)}catch(e){out[t]={error:String(e.message||e)}}}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}));
   a.download='oddspace-backup-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('Backup diunduh.')}
 
@@ -1718,6 +1376,7 @@ function pvSetMode(m){pvMode=m;LS.set('odd_pvm',m);const b=$('#pvb');if(b.classN
 function pvCount(){const b=$('#pvb');if(!pvN||b.className==='pv-frame')return;const i=pvMode==='slide'?Math.round(b.scrollLeft/Math.max(1,b.clientWidth)):Math.round(b.scrollTop/Math.max(1,b.scrollHeight/pvN));$('#pvn').textContent=Math.min(pvN,i+1)+' / '+pvN}
 async function openPdf(id){
   const p=PDFS.find(x=>x.id===id);if(!p){toast('PDF tidak ditemukan.');return}
+  if(!p.pdf_url){toast('Tautan PDF tidak valid.');return}
   const tok=++pvTok;$('#pv').hidden=false;document.documentElement.classList.add('lock');
   $('#pvt').textContent=p.t;const d=$('#pvd');d.href=p.pdf_url;d.setAttribute('download',(p.t||'dokumen')+'.pdf');
   const b=$('#pvb');b.className='pv-'+pvMode;b.innerHTML='<p class="lb" style="padding:24px">Memuat PDF…</p>';$('#pvn').textContent='';pvSetMode(pvMode);pvN=0;
@@ -1743,11 +1402,11 @@ function palette(url){return new Promise(res=>{const im=new Image();if(!/^data:/
   im.onerror=()=>res([]);im.src=url})}
 async function openLb(id){
   const w=WORKS.find(x=>x.id===id);if(!w)return;const u=src(w);
-  $('#lbi').src=u;$('#lbi').alt=w.t;$('#lb').hidden=false;document.documentElement.classList.add('lock');
+  $('#lbi').style.visibility='';$('#lbi').src=u;$('#lbi').alt=w.t;$('#lb').hidden=false;document.documentElement.classList.add('lock');
   const rows=[['Judul',w.t],['Kategori',w.c],['Tahun',w.y],['Format',w.f],['Kamera / Exposure / Tools',w.k],['Kreator',w.author]].filter(r=>r[1]);
   $('#lbm').innerHTML=rows.map(r=>`<div class="flex justify-between gap-6 py-2" style="border-top:1px solid rgba(255,255,255,.25)"><span class="lb" style="opacity:.65">${r[0]}</span><span class="text-right">${esc(r[1])}</span></div>`).join('')+'<div class="lb pt-3" id="lbp" style="opacity:.65">Palet warna…</div>';
   const pal=await palette(u);if($('#lbp'))$('#lbp').outerHTML=pal.length?`<div class="pt-3"><p class="lb mb-2" style="opacity:.65">Palet warna</p><div class="flex gap-2 flex-wrap">${pal.map(c=>`<div style="text-align:center"><div style="width:44px;height:44px;border-radius:50%;background:${c};border:1px solid rgba(255,255,255,.4)"></div><span class="lb" style="font-size:10px">${c}</span></div>`).join('')}</div></div>`:'<div class="lb pt-3" style="opacity:.65">Palet tidak tersedia untuk gambar ini.</div>'}
-function closeLb(){const el=$('#lb');if(el.hidden)return;el.hidden=true;$('#lbi').src='';unlockIfIdle()}
+function closeLb(){const el=$('#lb');if(el.hidden)return;el.hidden=true;$('#lbi').removeAttribute('src');unlockIfIdle()}
 
 let frs=+LS.get('odd_frs','20')||20;
 function setFrSize(d){frs=Math.min(32,Math.max(15,frs+d*2));LS.set('odd_frs',String(frs));$('#fr').style.setProperty('--frs',frs+'px')}
@@ -1944,6 +1603,7 @@ function founderForm(b){
     if(e.target.closest('[data-theme-reset]')){f.theme_radius.value=24;f.theme_font.value=16;f.theme_space.value=100;f.custom_css.value='';prev()}});
   f.addEventListener('submit',async e=>{e.preventDefault();const btn=$('#ffs'),msg=m=>{$('#ffm').textContent=m};btn.disabled=true;btn.textContent='Menyimpan…';msg('');
     try{
+      await batchSettings(async()=>{
       for(const k of ['theme_radius','theme_font','theme_space'])await saveSetting(k,f[k].value,'number');
       await saveSetting('custom_css',f.custom_css.value,'css');
       await saveSetting('nav_config',JSON.stringify(navEd.map(({id,l,v,u,c})=>({id,l,v:v?1:0,u,c}))),'json');
@@ -1951,6 +1611,7 @@ function founderForm(b){
       await saveSetting('marquee_text',f.marquee_text.value.trim());await saveSetting('custom_html',f.custom_html.value,'html');await saveSetting('custom_pos',f.custom_pos.value);
       await saveSetting('stats_mode',f.stats_mode.value);await saveSetting('stat_articles',f.stat_articles.value.trim());await saveSetting('stat_works',f.stat_works.value.trim());
       await saveSetting('maint_on',f.maint_on.checked?'1':'0','bool');await saveSetting('maint_text',f.maint_text.value.trim());
+      });
       await loadContent();refresh();toast('Pengaturan Founder tersimpan.');
     }catch(err){msg('Gagal: '+(err.message||err))}
     btn.disabled=false;btn.textContent='Simpan semua ↗'})}
@@ -2057,17 +1718,19 @@ async function pdfFirstPage(source,maxW=720){
   await pg.render({canvasContext:x,viewport:vp}).promise;
   return new Promise(r=>c.toBlob(b=>r({blob:b,url:c.toDataURL('image/jpeg',.78)}),'image/jpeg',.8))}
 async function storeCover(cov){return sb?uploadBlob('media',cov.blob,'jpg','image/jpeg'):cov.url}
-let hydrating=false;
+let hydrating=false,hydrateAgain=false;
 async function hydratePdfCovers(){
-  if(hydrating)return;hydrating=true;
-  for(const im of [...document.querySelectorAll('img[data-pdfcover]')]){
-    if(im.getAttribute('src'))continue;const url=im.dataset.pdfcover;
-    try{
-      if(PDFCOV[url]){im.src=PDFCOV[url];continue}
-      const r=await pdfFirstPage(url,520);PDFCOV[url]=r.url;im.src=r.url;const p=PDFS.find(x=>x.pdf_url===url);if(p)p.img=r.url;
-      const ks=Object.keys(PDFCOV);while(ks.length>30)delete PDFCOV[ks.shift()];LS.set('odd_pdfcov',JSON.stringify(PDFCOV))
-    }catch(e){console.warn('Cover PDF gagal dibuat:',e)}}
-  hydrating=false}
+  if(hydrating){hydrateAgain=true;return}
+  hydrating=true;
+  try{do{hydrateAgain=false;
+    for(const im of [...document.querySelectorAll('img[data-pdfcover]:not([data-pdffail])')]){
+      if(im.getAttribute('src'))continue;const url=im.dataset.pdfcover;
+      try{
+        if(PDFCOV[url]){im.src=PDFCOV[url];continue}
+        const r=await pdfFirstPage(url,520);PDFCOV[url]=r.url;im.src=r.url;const p=PDFS.find(x=>x.pdf_url===url);if(p)p.img=r.url;
+        const ks=Object.keys(PDFCOV);while(ks.length>12)delete PDFCOV[ks.shift()];while(!LS.set('odd_pdfcov',JSON.stringify(PDFCOV))&&ks.length)delete PDFCOV[ks.shift()]
+      }catch(e){im.dataset.pdffail='1';console.warn('Cover PDF gagal dibuat:',e)}}
+  }while(hydrateAgain)}finally{hydrating=false}}
 function pdfRow(p){
   const cov=p.cover_url||PDFCOV[p.pdf_url]||'';
   return `<article class="pdfc"><a href="#pdf/${p.id}" class="pcv" aria-label="Baca ${esc(p.t)}"><img ${cov?`src="${esc(cov)}"`:''} data-pdfcover="${esc(p.pdf_url)}" alt="Cover ${esc(p.t)}"></a>
@@ -2086,7 +1749,7 @@ function pdfView(){
   return `<section class="px pt-12 md:pt-20"><div class="wrap">
   <p class="lb mb-3" style="color:var(--mut)">Zine dan dokumen</p><h1 class="text-5xl md:text-8xl mb-10">Article PDF</h1>
   <input id="pq" type="search" placeholder="Cari judul, kreator, atau isi" value="${esc(S.pq||'')}" class="mb-5" aria-label="Cari PDF">
-  <div class="flex flex-wrap gap-2 mb-8">${eds.map(x=>pill(x,`data-ped="${esc(x)}"`,(S.ped||'Semua')===x)).join('')}${ADMIN?pill('+ Tambah PDF','data-form="pdf_articles"'):''}</div>
+  <div class="flex flex-wrap gap-2 mb-8">${eds.map(x=>pill(esc(x),`data-ped="${esc(x)}"`,(S.ped||'Semua')===x)).join('')}${ADMIN?pill('+ Tambah PDF','data-form="pdf_articles"'):''}</div>
   <div id="pl">${pdfList()}</div></div></section>`}
 
 /* ========= V4: COVER MODE, KURASI HOME, EVENT, PENCARIAN PER BAGIAN ========= */
@@ -2188,7 +1851,7 @@ async function curMirror(slot,keys){
 function curMsg(r,base){
   const b=base||'Beranda diperbarui.';
   if(r.mode==='table')return b;
-  if(r.mode==='legacy')return b+' (skema lama; jalankan ulang supabase-setup.sql)';
+  if(r.mode==='legacy')return b+' (skema lama; jalankan ulang supabase-setup-lengkap.sql)';
   if(r.mode==='local')return b+' Tersimpan di perangkat ini.';
   return r.error&&!isNet(r.error)?'Belum tersinkron: '+explainSb(r.error)+' Tersimpan sementara di perangkat.':'Tersimpan di perangkat; akan disinkronkan ke Supabase saat tersambung.'}
 const curFocusEnd=slot=>requestAnimationFrame(()=>{const el=document.getElementById(slot==='karya'?'r1':'rs');if(el)el.scrollTo({left:el.scrollWidth,behavior:'smooth'})});
@@ -2274,7 +1937,7 @@ const evTime=e=>{const d=new Date(e.event_date);return isNaN(d)?'':d.toLocaleDat
 const stLbl={upcoming:'Mendatang',ongoing:'Berlangsung',past:'Selesai'};
 function evCard(e,mas,i=-1){
   return `<a href="#event/${e.id}" class="evc${mas?' mas':''}" aria-label="${esc(e.t)}"><img src="${src(e)}" alt="Poster ${esc(e.t)}" loading="lazy">
-   <div class="evt">${i>=0?curBar('events',i):''}<p class="lb"><span class="chip" style="background:var(--fg);color:var(--bg);border-color:var(--fg)">${stLbl[e.status]||(evUp(e)?'Mendatang':'Selesai')}</span>${e.is_featured?' <span class="chip" style="border-color:var(--fg)">★ Pilihan</span>':''}</p>
+   <div class="evt">${i>=0?curBar('events',i):''}<p class="lb"><span class="chip" style="background:var(--fg);color:var(--bg);border-color:var(--fg)">${evLbl(e)}</span>${e.is_featured?' <span class="chip" style="border-color:var(--fg)">★ Pilihan</span>':''}</p>
    <h3 class="text-2xl mt-3" style="overflow-wrap:anywhere">${esc(e.t)}</h3><p class="lb mt-2" style="color:var(--mut)">${esc(evTime(e))}${e.location?' · '+esc(e.location):''}</p>${ADMIN?`<div class="flex gap-2 mt-3">${admPills('event',e.id)}</div>`:''}</div></a>`}
 function eventsHomeHTML(){
   const fe=EVENTS.filter(e=>e.is_featured);if(!fe.length&&!ADMIN)return'';
@@ -2300,9 +1963,9 @@ function eventDetail(id){
    <div class="grid lg:grid-cols-12 gap-8 lg:gap-12">
     <div class="lg:col-span-6"><div class="evc" style="pointer-events:auto"><img src="${src(e)}" alt="Poster ${esc(e.t)}" style="width:100%;height:auto"></div></div>
     <div class="lg:col-span-6 grid gap-5 content-start">
-     <p class="lb"><span class="chip" style="background:var(--fg);color:var(--bg);border-color:var(--fg)">${stLbl[e.status]||(evUp(e)?'Mendatang':'Selesai')}</span></p>
+     <p class="lb"><span class="chip" style="background:var(--fg);color:var(--bg);border-color:var(--fg)">${evLbl(e)}</span></p>
      <h1 class="text-4xl md:text-6xl" style="font-weight:500;overflow-wrap:anywhere">${esc(e.t)}</h1>
-     <dl>${[['Tanggal',ok?d.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'-'],['Waktu',ok?d.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})+' WIB':'-'],['Lokasi',e.location||'-']].map(r=>`<div class="flex justify-between gap-6 py-3" style="border-top:1px solid var(--line)"><dt class="lb" style="color:var(--mut)">${r[0]}</dt><dd class="text-right">${esc(r[1])}</dd></div>`).join('')}<div style="border-top:1px solid var(--line)"></div></dl>
+     <dl>${[['Tanggal',ok?d.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'-'],['Waktu',ok?d.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit',timeZoneName:'short'}):'-'],['Lokasi',e.location||'-']].map(r=>`<div class="flex justify-between gap-6 py-3" style="border-top:1px solid var(--line)"><dt class="lb" style="color:var(--mut)">${r[0]}</dt><dd class="text-right">${esc(r[1])}</dd></div>`).join('')}<div style="border-top:1px solid var(--line)"></div></dl>
      <p class="text-lg" style="color:var(--mut)">${esc(e.x||'').replace(/\n/g,'<br>')}</p>
      ${lk?`<div><a class="pill on" href="${esc(lk)}" target="_blank" rel="noopener noreferrer">Daftar / Info ↗</a></div>`:''}
     </div></div>
@@ -2327,7 +1990,7 @@ function essaysList(){
   const l=ESSAYS.filter(e=>(ed==='all'||String(edKey(e))===ed)&&(!q||[e.t,e.x,e.b,e.author].join(' ').toLowerCase().includes(q)));
   return l.length?l.map((e,n)=>`<a href="#read/${e.id}" class="grid md:grid-cols-12 gap-5 md:gap-8 items-center py-8" style="border-top:1px solid var(--line)">
       <p class="lb md:col-span-1" style="color:var(--mut)">No. ${String(n+1).padStart(2,'0')}</p>
-      <div class="md:col-span-6"><h2 class="text-3xl md:text-5xl">${esc(e.t)}</h2><p class="mt-3 max-w-md" style="color:var(--mut)">${esc(e.x)}</p><p class="lb mt-4">${e.d} · ${e.m} mnt baca</p>${admBar('read',e.id)}</div>
+      <div class="md:col-span-6"><h2 class="text-3xl md:text-5xl">${esc(e.t)}</h2><p class="mt-3 max-w-md" style="color:var(--mut)">${esc(e.x)}</p><p class="lb mt-4">${esc(e.d)} · ${esc(e.m)} mnt baca</p>${admBar('read',e.id)}</div>
       <div class="md:col-span-5 card r169 ph" style="border-radius:var(--rad,24px)"><img src="${src(e)}" alt="${esc(e.t)}" loading="lazy"></div></a>`).join('')+'<div style="border-top:1px solid var(--line)"></div>':'<p style="color:var(--mut)">Tidak ada esai yang cocok.</p>'}
 function essays(){
   const ks=[...new Set(ESSAYS.map(edKey).filter(Boolean))].sort((a,b)=>b-a);
@@ -2345,7 +2008,7 @@ function founderLinks(){return (st('founder_links')||'Instagram | https://instag
 function founderHTML(){
   return `<section class="mt-20 pt-10" style="border-top:1px solid var(--line)" data-anchor="founder"><p class="lb mb-6" style="color:var(--mut)">Founder</p>
    <div class="grid md:grid-cols-12 gap-8 md:gap-12 items-start">
-    <div class="md:col-span-4 card r45 ph" style="border-radius:var(--rad,24px)"><img src="${st('founder_photo')||IMG(35)}" alt="Foto founder" data-ek-img="founder_photo"></div>
+    <div class="md:col-span-4 card r45 ph" style="border-radius:var(--rad,24px)"><img src="${cleanSrc(st('founder_photo'))||IMG(35)}" alt="Foto founder" data-ek-img="founder_photo"></div>
     <div class="md:col-span-8 grid gap-4 content-start">
      <h2 class="text-4xl md:text-6xl" style="font-weight:500">${esc(st('founder_name')||'Nama Founder')}</h2>
      <p class="lb">${esc(st('founder_role')||'Founder & Creative Director')}</p>
@@ -2439,9 +2102,11 @@ function aboutForm(b){
     const d=e.target.closest('[data-sl-del]');if(d){soonEd.splice(+d.dataset.slDel,1);renderSoonEd()}});
   f.addEventListener('submit',async e=>{e.preventDefault();const btn=$('#afs'),msg=m=>{$('#afm').textContent=m};btn.disabled=true;btn.textContent='Menyimpan…';msg('');
     try{
+      await batchSettings(async()=>{
       for(const k of ['founder_name','founder_role','founder_bio','founder_links'])await saveSetting(k,f[k].value.trim());
       if(proc.has())await saveSetting('founder_photo',await storeProc(proc,'media'),'image');
       await saveSetting('soon_items',JSON.stringify(soonEd.map(x=>({t:x.t,d:x.d,on:x.on===0?0:1}))),'json');
+      });
       await loadContent();refresh();toast('Profil founder dan slot tersimpan.');renderDash()
     }catch(err){msg('Gagal: '+(err.message||err))}
     btn.disabled=false;btn.textContent='Simpan profil & slot ↗'})}
@@ -2453,7 +2118,7 @@ async function runDiag(){
   const T={posts:'id,sec,author,author_link,cover_mode,is_featured,featured_order',works:'id,raw,author,author_link,cover_mode,is_featured,featured_order',home_slots:'slot_key,items,updated_at',pdf_articles:'id,cover_url,author_link,is_featured',events:'id,status,is_featured,link_url',collaborations:'id,partner,sort_order',submissions:'id,status,author_name',site_settings:'setting_key,setting_value,setting_type',comments:'id,target,reply_to,pinned'},L=[];
   for(const [t,cols] of Object.entries(T)){const {error}=await sb.from(t).select(cols).limit(1);L.push((error?'✗ ':'✓ ')+t+(error?' — '+explainSb(error):''))}
   for(const bk of ['media','submissions']){try{const {error}=await sb.storage.from(bk).list('',{limit:1});L.push((error?'✗ ':'✓ ')+'storage/'+bk+(error?' — '+explainSb(error):''))}catch(e){L.push('✗ storage/'+bk)}}
-  out.textContent=L.join('\n')+(L.some(x=>x[0]==='✗')?'\n\nAda yang ✗: jalankan ulang supabase-setup.sql, tunggu ±10 detik, lalu muat ulang situs.':'\n\nSemua tabel dan kolom lengkap.')}
+  out.textContent=L.join('\n')+(L.some(x=>x[0]==='✗')?'\n\nAda yang ✗: jalankan ulang supabase-setup-lengkap.sql, tunggu ±10 detik, lalu muat ulang situs.':'\n\nSemua tabel dan kolom lengkap.')}
 /* ---- listener v4 ---- */
 document.addEventListener('click',e=>{
   const c=n=>e.target.closest(n);let b;
@@ -2540,7 +2205,7 @@ function showFn(n,fm){
 
 /* ---- 6. OFFLINE ---- */
 const offMap=()=>{try{return JSON.parse(LS.get('odd_off','{}'))||{}}catch(e){return{}}};
-const offBtn=id=>{const on=!!offMap()[id];return `<button type="button" class="pill ${on?'on':''}" data-v6="off:${esc(id)}" aria-pressed="${on}">${on?'✓ Tersimpan offline':'Simpan Offline'}</button>`};
+const offBtn=id=>{const e=offMap()[id],on=!!(e&&!e.a);return `<button type="button" class="pill ${on?'on':''}" data-v6="off:${esc(id)}" aria-pressed="${on}">${on?'✓ Tersimpan offline':'Simpan Offline'}</button>`};
 function toggleOff(id){
   const m=offMap(),a=ALL.find(x=>x.id===id);
   if(m[id]){delete m[id];try{caches.open('odd-off').then(c=>c.delete(src(a||{})))}catch(e){}}
@@ -2565,7 +2230,7 @@ function curatorHTML(w){
 function arsip(){
   const all=[...ALL,...WORKS,...PDFS].map(it=>({it,d:dateNum(it)||0})).sort((a,b)=>b.d-a.d),g={};
   all.forEach(x=>{const d=new Date(x.d),y=x.d?d.getFullYear():'Tanpa tanggal',m=x.d?d.getMonth()+1:0;((g[y]=g[y]||{})[m]=g[y][m]||[]).push(x.it)});
-  const ys=Object.keys(g).sort((a,b)=>b-a);
+  const ys=Object.keys(g).sort((a,b)=>(isNaN(a)?1:0)-(isNaN(b)?1:0)||b-a);
   return `<section class="px pt-12 md:pt-20"><div class="wrap max-w-4xl">${hd('Katalog kronologis','Arsip')}<div class="flex gap-2 mb-10"><button class="pill" data-v6="search">Cari di seluruh arsip</button><a class="pill" href="#tersimpan">Tersimpan</a></div>${ys.map(y=>`<h2 class="text-4xl md:text-6xl mt-12 mb-4" style="font-weight:500">${y}</h2>${Object.keys(g[y]).sort((a,b)=>b-a).map(m=>`<p class="lb mt-6 mb-1" style="color:var(--mut)">${+m?MONF[m]:'—'} · ${g[y][m].length}</p>${g[y][m].map(x=>rowOf(x)).join('')}`).join('')}`).join('')||'<p style="color:var(--mut)">Belum ada arsip.</p>'}</div></section>`}
 
 /* ---- 2. REDAKSI (admin) ---- */
@@ -2620,6 +2285,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-v6]');if(!b){const p=$('#fnp');if(p&&!e.target.closest('#fnp'))p.classList.remove('open');return}
   const [a,x,y]=b.dataset.v6.split(':'),s=$('#gws');
   try{
+    if(['stg','mv','meta','pick','add','edit','del'].includes(a)&&!ADMIN)return;
     if(a==='off')toggleOff(x);
     else if(a==='fn-x')$('#fnp').classList.remove('open');
     else if(a==='gw-x')closeGw();
@@ -2677,6 +2343,7 @@ addEventListener('resize',()=>{const el=$('#gw');if(el&&!el.hidden)gwGo(0,gwIdx)
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('odd-db',1);r.onupgradeneeded=()=>r.result.createObjectStore('snap');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function idbPut(k,v){try{const d=await idb();d.transaction('snap','readwrite').objectStore('snap').put({v,t:Date.now()},k)}catch(e){}}
 async function idbGet(k){try{const d=await idb();return await new Promise(res=>{const q=d.transaction('snap').objectStore('snap').get(k);q.onsuccess=()=>res(q.result?q.result.v:null);q.onerror=()=>res(null)})}catch(e){return null}}
+async function idbWipe(){try{const d=await idb();await new Promise(res=>{const tx=d.transaction('snap','readwrite');tx.objectStore('snap').clear();tx.oncomplete=tx.onerror=tx.onabort=()=>res()})}catch(e){}}
 const _dl=dbList;
 dbList=async function(t){
   try{const r=await _dl(t);if(sb&&t!=='submissions'&&t!=='comments')idbPut(t,r);return r}
@@ -2774,7 +2441,7 @@ function popupForm(b){
 const BG0={img:'',ov:35,size:'cover',pos:'center',blur:0};
 const bgCfg=()=>{let c={};try{c=JSON.parse(st('bg_cfg')||'{}')||{}}catch(e){}return{light:{...BG0,...(c.light||{})},dark:{...BG0,ov:55,...(c.dark||{})}}};
 const bgUrl=u=>/^(https?:|data:image|blob:)/.test(u||'')?String(u).replace(/["'()\\\s]/g,m=>encodeURIComponent(m)):'';
-const bgCss=(t,o,sel)=>{const u=bgUrl(o.img);return u?`${sel} i{background-image:url("${u}");background-size:${['cover','contain','auto'].includes(o.size)?o.size:'cover'};background-position:${/^[a-z ]{4,20}$/.test(o.pos)?o.pos:'center'};filter:blur(${Math.max(0,Math.min(24,+o.blur||0))}px)}${sel}::after{opacity:${Math.max(0,Math.min(95,+o.ov||0))/100}}`:`${sel}{display:none}`};
+const bgCss=(t,o,sel)=>{const u=bgUrl(o.img);return u?`${sel} i{background-image:url("${u}");background-size:${['cover','contain','auto'].includes(o.size)?o.size:'cover'};background-position:${/^[a-z ]{3,20}$/.test(o.pos)?o.pos:'center'};filter:blur(${Math.max(0,Math.min(24,+o.blur||0))}px)}${sel}::after{opacity:${Math.max(0,Math.min(95,+o.ov||0))/100}}`:`${sel}{display:none}`};
 function applyBg(){
   const c=bgCfg();let box=$('#bgx');
   if(!box){box=document.createElement('div');box.id='bgx';box.setAttribute('aria-hidden','true');box.innerHTML='<div data-t="light"><i></i></div><div data-t="dark"><i></i></div>';document.body.prepend(box)}
@@ -2872,7 +2539,7 @@ document.addEventListener('submit',e=>{if(e.target.id==='ckf'){e.preventDefault(
 /* ---- admin: download cover, publish 1-klik ---- */
 async function dlCover(id){
   const s=SUBS.find(x=>x.id===id);if(!s||!s.file_url)return toast('Kiriman ini tidak punya file / cover.');
-  const u=s.file_url,base=slug(s.title)+'-'+slug(s.author_name||'anon');let bl,ext;
+  const u=safeFile(s.file_url);if(!u)return toast('URL file tidak valid / tidak aman.');const base=slug(s.title)+'-'+slug(s.author_name||'anon');let bl,ext;
   try{bl=await (await fetch(u)).blob();ext=({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','application/pdf':'pdf'})[bl.type]||((u.match(/\.(\w{3,4})(\?|$)/)||[])[1])||'bin'}
   catch(e){window.open(u,'_blank','noopener');return toast('Server menolak unduh langsung; file dibuka di tab baru.')}
   const a=document.createElement('a');a.href=URL.createObjectURL(bl);a.download=base+'.'+ext;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);toast('Mengunduh '+base+'.'+ext)}
@@ -2882,14 +2549,16 @@ function openPublish(id){
   $('#edb').innerHTML=`<form id="pbf" class="grid gap-5 pt-5 pb-10"><p class="st">${esc(s.title)}</p><p class="lb" style="color:var(--mut)">${esc(catLabel(s.category))} · ${esc(s.author_name||'-')}</p>${ro('1','Public — langsung tampil di situs',1)}${ro('0','Private / Draft — hanya terlihat admin',0)}<p class="lb" id="pbm" role="alert"></p><button class="pill on" type="submit">Terbitkan ↗</button></form>`;openOv('ed');
   $('#pbf').addEventListener('submit',async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{await publishSub(id,e.target.pub.value==='1');closeOv('ed')}catch(err){$('#pbm').textContent='Gagal: '+(err.message||err);b.disabled=false}})}
 async function publishSub(id,pub){
-  const s=SUBS.find(x=>x.id===id);if(!s)return;const a=s.author_name||null,al=s.author_link||null,cat=s.category,meta=metaOf(s),mv=k=>meta[k]||'';let tb,rec;
+  const s=SUBS.find(x=>x.id===id);if(!s)return;
+  if(s.file_url&&!safeFile(s.file_url))throw new Error('URL file kiriman tidak valid (harus https://). Tolak atau sunting kiriman ini.');
+  const a=s.author_name||null,al=safeUrl(s.author_link)||null,cat=s.category,meta=metaOf(s),mv=k=>meta[k]||'';let tb,rec;
   if(a&&!conOf(a)){try{await dbUpsert('contributors',{id:'c-'+slug(a),name:a,link_url:al})}catch(e){}}
   if(cat==='PDF'){if(!s.file_url)throw new Error('Kiriman PDF tidak punya file / tautan.');tb='pdf_articles';rec={id:newId(),title:s.title,description:s.content||'',pdf_url:s.file_url,author:a,author_link:al,issue_edition:mv('Edisi'),is_featured:false}}
   else if(cat==='Fotografi'||cat==='Desain Grafis'){if(!s.file_url)throw new Error('Karya foto / desain harus punya file gambar.');tb='works';
     rec={id:newId(),c:cat,t:s.title,y:new Date().getFullYear(),f:cat==='Fotografi'?mv('Lokasi'):(mv('Dimensi')||mv('Medium')),k:cat==='Fotografi'?[mv('Kamera'),mv('Lensa'),mv('Eksposur (ISO / f / shutter)')].filter(Boolean).join(' · '):mv('Software'),x:s.content||'',img:s.file_url,author:a,author_link:al,hidden:false}}
   else{tb='posts';const body=(s.content||'').split(/\n\s*\n/).map(x=>x.trim().replace(/\|/g,'/').replace(/\s*\n\s*/g,' ')).filter(Boolean);if(!body.length)body.push(s.file_url||s.title);
     const isImg=/^data:image/.test(s.file_url||'')||/\.(jpe?g|png|webp)(\?|$)/i.test(s.file_url||'');
-    rec={id:newId(),sec:'article',c:({'Artikel':'Issues','Opini':'Opini','Sosial & Budaya':'Sosial','Puisi / Sastra':'Puisi'})[cat]||mv('Nama kategori kustom')||'Lainnya',r:'r45',t:s.title,x:body[0].slice(0,200),b:body.join('|'),d:todayStr(),m:readMin(body.join(' ')),author:a,author_link:al,editor_note:s.editor_note||null,footnotes:s.footnotes||null,hidden:false};if(isImg)rec.img=s.file_url}
+    rec={id:newId(),sec:'article',c:({'Artikel':'Issues','Opini':'Opini','Sosial & Budaya':'Sosial','Puisi / Sastra':'Puisi'})[cat]||String(mv('Nama kategori kustom')||'Lainnya').replace(/[<>"'`&]/g,'').trim().slice(0,40)||'Lainnya',r:'r45',t:s.title,x:body[0].slice(0,200),b:body.join('|'),d:todayStr(),m:readMin(body.join(' ')),author:a,author_link:al,editor_note:s.editor_note||null,footnotes:s.footnotes||null,hidden:false};if(isImg)rec.img=s.file_url}
   rec.is_public=!!pub;rec.meta=meta;
   await dbUpsert(tb,rec);await dbUpsert('submissions',{id,status:'published'});await loadContent();renderDash();refresh();toast(pub?'Diterbitkan (Public) dengan kredit kreator.':'Disimpan sebagai Private / Draft.')}
 const _sa8=subAction;
@@ -2923,12 +2592,13 @@ const bubble=(m,own)=>`<div class="cmsg ${own?'me':'ot'}"><p>${esc(m.body)}</p><
 let chatOpen=false,chatTick=0;
 async function chatPaint(){
   const box=$('#chm');if(!box)return;let l=[];try{l=await chatFetch()}catch(e){box.innerHTML='<p class="lb" style="padding:16px">Chat belum aktif: '+esc(e.message||e)+'</p>';return}
-  const stick=box.scrollHeight-box.scrollTop-box.clientHeight<80;
+  if(l.length)LS.set('odd_chat_used','1');const stick=box.scrollHeight-box.scrollTop-box.clientHeight<80;
   box.innerHTML=l.length?l.map(m=>bubble(m,m.sender==='visitor')).join(''):'<p class="lb" style="padding:16px;opacity:.65">Halo! Tulis pesanmu. Hanya kamu dan admin yang bisa melihat percakapan ini.</p>';
   if(stick)box.scrollTop=box.scrollHeight;
   const last=l.filter(m=>m.sender==='admin').pop();if(chatOpen&&last)LS.set('odd_chat_seen',last.created_at)}
 async function chatPoll(){
-  const d=$('#chb .dot');if(!d||!navigator.onLine)return;
+  const d=$('#chb .dot');if(!d||!navigator.onLine||document.hidden)return;
+  if(!chatOpen&&!LS.get('odd_chat_used',''))return;   /* belum pernah memakai chat: tidak perlu polling */
   if(chatOpen){await chatPaint();return}
   try{const l=await chatFetch(),last=l.filter(m=>m.sender==='admin').pop();d.hidden=!(last&&last.created_at>LS.get('odd_chat_seen',''))}catch(e){}}
 function chatUI(){
@@ -2941,7 +2611,7 @@ function chatUI(){
   document.body.appendChild(p);
   p.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,t=f.t.value.trim();if(!t)return;if(!navigator.onLine)return toast('Kamu sedang offline.');
     if(Date.now()-(+f.dataset.t||0)<1500)return;f.dataset.t=Date.now();const bt=f.querySelector('button');bt.disabled=true;
-    try{LS.set('odd_chat_name',f.n.value.trim());await chatSend(t,f.n.value.trim());f.t.value='';await chatPaint();$('#chm').scrollTop=1e9}catch(err){toast('Gagal mengirim: '+(err.message||err))}bt.disabled=false});
+    try{LS.set('odd_chat_name',f.n.value.trim());await chatSend(t,f.n.value.trim());LS.set('odd_chat_used','1');f.t.value='';await chatPaint();$('#chm').scrollTop=1e9}catch(err){toast('Gagal mengirim: '+(err.message||err))}bt.disabled=false});
   p.querySelector('textarea').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();p.querySelector('form').requestSubmit()}})}
 function toggleChat(on){const p=$('#chp');if(!p)return;chatOpen=on;p.hidden=!on;if(on){chatPaint().then(()=>{$('#chm').scrollTop=1e9});const d=$('#chb .dot');if(d)d.hidden=true;setTimeout(()=>p.querySelector('textarea').focus({preventScroll:true}),80)}}
 /* admin inbox */
@@ -2951,7 +2621,7 @@ async function chatReply(sid,body){const rec={session_id:sid,sender:'admin',body
 async function chatMarkRead(sid){if(sb)await sb.from('chat_messages').update({read_by_admin:true}).eq('session_id',sid).eq('sender','visitor').eq('read_by_admin',false);else LS.set('odd_chat_local',JSON.stringify(lcl().map(m=>m.session_id===sid&&m.sender==='visitor'?{...m,read_by_admin:true}:m)))}
 async function inboxHTML(b){
   b.innerHTML='<p class="lb py-6" style="color:var(--mut)">Memuat…</p>';let rows;
-  try{rows=await chatAll()}catch(e){b.innerHTML='<p class="py-6">Inbox belum siap: '+esc(e.message||e)+'. Jalankan supabase-v8.sql.</p>';return}
+  try{rows=await chatAll()}catch(e){b.innerHTML='<p class="py-6">Inbox belum siap: '+esc(e.message||e)+'. Jalankan supabase-setup-lengkap.sql.</p>';return}
   const g={};rows.forEach(m=>(g[m.session_id]=g[m.session_id]||[]).push(m));
   if(DASH.chat&&g[DASH.chat]){const l=g[DASH.chat];await chatMarkRead(DASH.chat).catch(()=>{});
     b.innerHTML=`<div class="pt-5 pb-3 flex justify-between items-center"><button class="pill" data-v8="inbox-back">← Semua percakapan</button><span class="lb" style="color:var(--mut)">${esc((l.find(m=>m.visitor_name)||{}).visitor_name||'Pengunjung')} · ${esc(DASH.chat.slice(0,8))}</span></div><div id="ibm" class="cthread">${l.map(m=>bubble(m,m.sender==='admin')).join('')}</div><form id="ibf" class="flex gap-2 pt-3 pb-8"><textarea name="t" rows="2" maxlength="1000" required placeholder="Balas…" aria-label="Balasan" style="flex:1"></textarea><button class="pill on" type="submit">Kirim</button></form>`;
@@ -2978,6 +2648,7 @@ openLb=async function(id){await _olb(id);
 
 document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-v8]');if(!b)return;const [a,x,y,z]=b.dataset.v8.split(':');
+  if(['dl','vis','bulk','inbox','inbox-back'].includes(a)&&!ADMIN)return;
   if(a==='vis'){e.preventDefault();e.stopPropagation()}
   try{
     if(a==='share')copyLink(b.dataset.v8.slice(6));
@@ -3017,7 +2688,7 @@ document.addEventListener('error',e=>{
   const list=im.__c||(im.__c=imgCands(cur)),i=im.__i=(im.__i==null?0:im.__i+1);
   if(i<list.length)im.src=list[i];else im.__c=null},true);
 document.addEventListener('load',e=>{
-  const im=e.target;if(!im||im.tagName!=='IMG'||im.__i==null)return;const s=im.getAttribute('src')||'',m=s.match(/^(.*\/)p-\d+\.\w+$/);
+  const im=e.target;if(!im||im.tagName!=='IMG')return;if(im.style.visibility==='hidden')im.style.visibility='';if(im.__i==null)return;const s=im.getAttribute('src')||'',m=s.match(/^(.*\/)p-\d+\.\w+$/);
   if(m&&m[1]!==window.__ib){window.__ib=m[1];LS.set('odd_imgbase',m[1])}},true);
 try{const b=LS.get('odd_imgbase','');if(/^(https?:\/\/[\w.\/@-]+\/|[\w.\/-]*\/)$/.test(b))window.__ib=b}catch(e){}
 async function ghList(){
@@ -3057,7 +2728,7 @@ setTheme(LS.get('odd_theme','light'));applyPrefs();
   if(sb&&!LS.get('odd_site_cache',''))document.documentElement.classList.add('mt-pre');
   route();checkGate();
   if(sb){
-    try{const {data}=await sb.auth.getSession();if(data&&data.session){ADMIN=true;document.documentElement.dataset.admin='1'}}catch(e){}
+    try{const {data}=await sb.auth.getSession();if(data&&data.session){if(await verifyAdmin()){ADMIN=true;document.documentElement.dataset.admin='1'}else{try{await sb.auth.signOut()}catch(x){}}}}catch(e){}
     sb.auth.onAuthStateChange((ev,ses)=>{if(ev==='SIGNED_OUT')setAdmin(false)});
   }
   await loadContent();refresh();document.documentElement.classList.remove('mt-pre');
