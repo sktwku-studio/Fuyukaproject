@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>try{var __c=JSON.parse(localStorage.getItem("odd_site_cache")||"[]");if(Array.isArray(__c)&&__c.some(function(r){return r&&r.setting_key==="maint_on"&&r.setting_value==="1"}))document.documentElement.classList.add("mt-pre")}catch(e){}</script>
 <title>ODDSPACE MEDIA — Independent Creative Platform</title>
 <meta name="theme-color" content="#F5F5F5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
@@ -70,6 +71,8 @@ a,button{cursor:pointer}
 html[data-fs="s"]{--fs:15px}html[data-fs="l"]{--fs:20px}
 .prose p:first-child:first-letter{font-size:3.4em;float:left;line-height:.9;padding:6px 10px 0 0;font-weight:400}
 .raw{filter:grayscale(1) contrast(.5) brightness(1.5) blur(1.4px)!important}
+/* KARYA: tampil dengan warna asli (tidak dipaksa hitam-putih). Artikel tetap bergaya monokrom. */
+a[href^="#work/"] img,a.cardc[href^="#work/"] .cimg img,#wfig img{filter:none}
 .sketch:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(45deg,rgba(0,0,0,.14) 0 1px,transparent 1px 7px);opacity:0;transition:opacity .4s;pointer-events:none}
 .sketch.israw:after{opacity:1}
 input,textarea{width:100%;background:transparent;border:1px solid var(--line);border-radius:16px;padding:14px 16px;color:var(--fg);font:inherit;font-weight:300}
@@ -217,7 +220,7 @@ input[type=file]{padding:12px;font-size:13px}
 /* ===== v4: editor gambar, pdf, cover murni, event, about, hard-lock ===== */
 html.mt-on #site{display:none!important}
 html.mt-on body{overflow:hidden;height:100vh;position:fixed;width:100%}
-html.mt-pre #site{visibility:hidden}
+html.mt-pre #site,html.mt-pre #mt{visibility:hidden}
 .cwrap{position:relative;line-height:0;user-select:none;-webkit-user-select:none;touch-action:none;overflow:hidden;border-radius:14px;background:var(--card)}
 .cwrap canvas{width:100%;height:auto;display:block}
 .crop{position:absolute;border:2px solid #FFF;box-shadow:0 0 0 9999px rgba(0,0,0,.52),0 0 0 1px #000;touch-action:none;cursor:move}
@@ -875,6 +878,7 @@ function rebuild(P,W){
 async function loadContent(){
   const bad=[],opt=async t=>{try{return await dbList(t)}catch(e){bad.push(t);return lsList(t)}};
   const ss=await opt('site_settings');setSettings(ss);
+  document.documentElement.classList.remove('mt-pre');   /* status kunci sudah pasti: tampilkan layar kunci / situs sekarang */
   if(isLocked()){[ARTICLES,ESSAYS,WORKS,ALL,PDFS,EVENTS,COLLABS].forEach(a=>{a.length=0});applyMaint();return}
   let P,W;
   try{P=await dbList('posts');W=await dbList('works')}
@@ -2723,13 +2727,19 @@ $('#theme').addEventListener('click',()=>setTheme(document.documentElement.datas
 setTheme(LS.get('odd_theme','light'));applyPrefs();
 (async()=>{
   if(SUPABASE_URL&&!sb)setTimeout(()=>toast('Library Supabase gagal dimuat (CDN diblokir/offline). Memakai mode lokal.'),800);
-  curLoadLocal();rebuild(lsList('posts'),lsList('works'));setExtras(lsList('pdf_articles'),lsList('events'),sb?(()=>{try{return JSON.parse(LS.get('odd_site_cache','[]'))}catch(e){return[]}})():lsList('site_settings'));
+  /* dihitung SEBELUM setSettings(), karena setSettings menulis ulang cache (bahkan '[]') */
+  const cachedSet=(()=>{try{const v=JSON.parse(LS.get('odd_site_cache','[]'));return Array.isArray(v)?v:[]}catch(e){return[]}})();
+  const hadCache=cachedSet.length>0;
+  const hasSess=!!sb&&(()=>{try{return Object.keys(localStorage).some(k=>/^sb-.+-auth-token$/.test(k))}catch(e){return false}})();
+  curLoadLocal();rebuild(lsList('posts'),lsList('works'));setExtras(lsList('pdf_articles'),lsList('events'),sb?cachedSet:lsList('site_settings'));
   if(!sb&&LS.get('odd_admin','0')==='1'){ADMIN=true;document.documentElement.dataset.admin='1'}
-  if(sb&&!LS.get('odd_site_cache',''))document.documentElement.classList.add('mt-pre');
+  /* sembunyikan situs bila: belum pernah ada cache (status kunci belum diketahui) ATAU ada sesi admin tersimpan (belum tahu admin atau pengunjung) */
+  if(sb&&(!hadCache||hasSess))document.documentElement.classList.add('mt-pre');
   route();checkGate();
   if(sb){
     try{const {data}=await sb.auth.getSession();if(data&&data.session){if(await verifyAdmin()){ADMIN=true;document.documentElement.dataset.admin='1'}else{try{await sb.auth.signOut()}catch(x){}}}}catch(e){}
     sb.auth.onAuthStateChange((ev,ses)=>{if(ev==='SIGNED_OUT')setAdmin(false)});
+    if(hadCache){refresh();document.documentElement.classList.remove('mt-pre')}   /* status admin & kunci sudah jelas dari cache: tampilkan tanpa menunggu jaringan */
   }
   await loadContent();refresh();document.documentElement.classList.remove('mt-pre');
 })();
